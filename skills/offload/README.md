@@ -1,0 +1,185 @@
+# Offload
+
+Offload gives AI agents two independent tools on Linux. They can send new creative work to a network share and manage local Rust incremental caches across projects.
+
+**No NAS or other mounted network share? Keep your current media workflow.** Your editor can keep saving concepts, exports and reviews in their usual folders. If you do not use Rust either, skip installation. Installing this kit alone frees no disk space.
+
+| What you have | Choose | What changes |
+|---|---|---|
+| Rust projects and no network storage | [Cache only](#cache-only) | An optional Cargo launcher and a local cache budget. No media routing. |
+| A writable NFS or SMB share | [Enable one media project](#enable-one-media-project) | The agent can request a fresh network folder for that project after a write check. |
+| Both | Enable one media project and [configure Rust](CUSTOMIZE.md) | The same installation supports both. Compiler caches stay local. |
+
+Media routing starts **off** for every project. The installer never moves existing work, redirects application defaults, starts services or turns on automatic cache deletion. The scripts do not mount a share or change access rights. A network share still needs its own backup.
+
+## 1. Inspect the code and run the tests
+
+Read the [agent instructions](SKILL.md), [installer](install.py), [network checks](lib/media.py), [review safeguards](lib/review.py), [cache manager](lib/offload_cache.py) and [tests](tests/check.py). Keep the entire `offload` folder together. Copying the instructions alone does not install the commands.
+
+Use an ordinary account on Linux with a local, non-symlinked home, `/proc` and Python 3.11 or later at `/usr/bin/python3` with SQLite. Rust cache management needs a Rust toolchain and standard workspace-local Cargo targets. Both cache eviction and manual removal of a disposable review require systemd as PID 1 and visibility into processes under your account. Cache cleanup also needs Git at `/usr/bin/git`. Use only the features your environment supports.
+
+From this directory, run `python3 -IB tests/check.py`. The tests use a temporary home and simulated share. An optional `--cargo /absolute/path/to/cargo` argument exercises compilation, eviction and rebuilding in a disposable Rust project using the installed toolchain.
+
+## 2. Choose your setup
+
+### Cache only
+
+This path does not require a NAS. Preview the changes first. The second command installs the tools. Replace `both` with `claude`, `codex` or `none` as needed.
+
+```sh
+python3 -IB install.py --cache-only --agents both
+python3 -IB install.py --cache-only --agents both --install
+```
+
+[Configure your Cargo executable and workspaces](CUSTOMIZE.md). Leave the two network settings empty. Skip to [Verify the build budget](#4-verify-the-build-budget). The cache-only installer creates no `creative-*` command links. It cannot turn off an already enabled project.
+
+### Enable one media project
+
+Use this path only if your network share is already mounted and you know its source, location and project label. Start with a test project. Run the commands below from the complete Offload folder. If you installed cache-only mode earlier, you can also run them from `~/.local/share/offload-kit`. Create the private configuration templates first.
+
+```sh
+python3 -IB install.py --init-config
+```
+
+[Fill in your private settings](CUSTOMIZE.md) before continuing. Replace `Project-A` with your registered label. The preview checks the mounted share without writing to it. The install step can create the base and project directories, then writes, reads back and removes one tiny random test file. A missing, mismatched, read-only or unwritable share stops activation. A normal local directory cannot pass the mount check.
+
+```sh
+python3 -IB install.py --media Project-A --agents both
+python3 -IB install.py --media Project-A --agents both --install
+~/.local/bin/offload-media status Project-A
+```
+
+- **`active`** means the project passed setup and the configured mount is present. Check the actual destination for every export.
+- **`inactive`** means no activation exists for this project. Leave its existing media workflow alone.
+- **An error** means the destination needs attention. Stop the affected network export. Preserve the draft, check the mount and retry. An agent must never silently substitute a local path.
+
+Repeat the media commands only for projects you choose. This works after a cache-only installation of the same revision. For a media-only setup, leave the Cargo path blank and workspace lists empty.
+
+### Installed files
+
+Optional `--units` links the systemd files without starting them. Use it on both the preview and installation commands if you intend to schedule checks. Stop on conflicts. The installer preserves private settings, accepts repeat installation of identical code and leaves existing commands in place.
+
+| Location | Contents |
+|---|---|
+| `~/.local/share/offload-kit` | Runtime, launchers, unit templates and skill |
+| `~/.local/bin` | Cache commands and media status, plus three creative commands after media setup |
+| `~/.agents/skills/offload` and `~/.claude/skills/offload` | Optional links to the installed skill |
+| `~/.config/offload-kit` | Private settings, notes and per-project verification records |
+| `~/.local/state/offload-kit` | Private ledger, review registry, reuse index and logs |
+| `~/.config/systemd/user` | Optional unit links |
+
+Start a fresh agent session and check that the agent recognizes your chosen mode before relying on it.
+
+## 3. Verify media routing and reuse
+
+Substitute your label for `Project-A`. The first command previews the path and checks the mount. The next block creates two small permanent test files. Run it only in a test project. A failed allocation stops the block before any file is written.
+
+```sh
+~/.local/bin/creative-output Project-A studies Example
+(
+  set -eu
+  tools="$HOME/.local/bin"
+  first=$("$tools/creative-output" Project-A studies Example --create)
+  second=$("$tools/creative-output" Project-A studies Example --create)
+  test -n "$first" && test -n "$second" && test "$first" != "$second" || exit 1
+  printf 'first\n' > "$first/preview.txt"
+  printf 'second\n' > "$second/preview.txt"
+  "$tools/creative-reuse" record Project-A "$first/preview.txt"
+  "$tools/creative-reuse" match Project-A "$first/preview.txt"
+  printf '%s\n' "$first" "$second"
+)
+```
+
+Expect two different run directories and the first file's path as the match. Check both files from the share. A missing or mismatched mount must produce an error. Confirm the mount source locally before relying on it. Never test failure by unmounting a busy share.
+
+For real work, pass the new path directly to the writer. For example, choose it in an export dialog or use the application's actual output option. Check for local staging and sidecar files. A helper can verify the mount when it allocates the folder. It cannot control another program after handing off a path. Keep the underlying unmounted directory unwritable to the account if you administer the mount.
+
+### Reuse a completed result
+
+```sh
+~/.local/bin/creative-reuse match Project-A "$source_file"
+~/.local/bin/creative-reuse lookup Project-A "$recipe"
+~/.local/bin/creative-reuse record Project-A "$finished_file" --recipe "$recipe"
+```
+
+These are separate operations. Replace the variables with real paths. Before copying, `match` hashes the existing source. Before rendering, `lookup` hashes a complete single-output recipe. After checking the result, `record` registers its absolute NAS path and checksum. Omit `--recipe` for content matching alone. [See a recipe example](CUSTOMIZE.md#make-a-repeatable-job-reusable).
+
+A lookup or match returns exit 0 and an existing path after verifying the actual bytes again, 1 for no match, and 2 for an error. The private SQLite index contains only registered outputs on this account and share. It stores hashes and paths, never a copy of the media. Matching is scoped to one project. Files in review folders are excluded. Two agents can both miss before either finishes. Assign one producer for identical requests.
+
+Confirm the version, approvals, dependencies, permissions and lifetime before reusing a path. Keep mutable files independent. Register finalized outputs after closing writers. If a duplicate is reported, both files remain. The helper never deletes or links files and makes no claim about physical space saved.
+
+### Manage disposable reviews
+
+Before starting a disposable review, run `~/.local/bin/offload-cache check-processes` on the host. If the scan is incomplete, the tool cannot remove the review until visibility is restored. It cannot see remote writers or processes belonging to other accounts.
+
+```sh
+~/.local/bin/creative-review start Project-A FirstLook
+~/.local/bin/creative-review list
+```
+
+Save the ID from standard error and the path from standard output. These runs have a private registry entry and a matching marker on the share. Keep only disposable outputs inside. The following actions take one exact ID.
+
+| Action after `creative-review` | When to use it |
+|---|---|
+| `hold ID` | A failure needs investigation |
+| `reopen ID` | The owner has resolved a held issue |
+| `keep ID` | Save the whole run permanently in place |
+| `finish ID` | **Deletes that open review** only after the owner explicitly requests this for that exact ID |
+
+Close all readers and writers, including on other machines. The local process check cannot see remote clients. Use the original account, share and project mapping. An unavailable marker, unexpected link, changed directory identity or incomplete process view can block cleanup. Investigate and preserve the files. A passing test never authorizes cleanup of a review.
+
+### When cleanup stops
+
+Run `~/.local/bin/offload-cache check-processes` from a normal host shell. It prints the result and exits without editing the ledger or touching any review. Exit 0 indicates a complete local process scan at that moment. Exit 1 indicates a restricted or incomplete view. The same guard runs again before removal. Processes that exit and descriptors that close during a scan are checked separately from access denials.
+
+Even on a full desktop a same-account process may refuse inspection. In that case review deletion and cache eviction pause. Builds can still run. A full budget can lead to uncached builds, and the budget cannot guarantee free disk space. Preserve the files, check disk space and retry only when the host check succeeds. Never run the cleanup tools as root or bypass a hold. Close remote clients separately.
+
+New review IDs end in 16 hexadecimal digits. New registry records and markers use format 2 and bind the review to the configured share and path. Older commands reject the new IDs. The current command also understands exact legacy records with 12-digit suffixes. These have no recorded share identity, so keep the original mapping. A successful read never grants deletion permission. Unknown fields, duplicate keys, unfamiliar versions and marker mismatches block changes. If a record is reported as protected, keep its metadata intact and check the original tool version and settings.
+
+When upgrading, stop new cleanup requests and let running jobs finish. Back up settings, registry and ledger together. Keep the two helpers and `lib/offload_processes.py` from one revision. Check the installer preview for conflicts. A previous release cannot manage newer reviews safely. Never edit IDs or markers to downgrade.
+
+## 4. Verify the build budget
+
+Run the first plan after registration and before using the launcher. It inventories caches and updates the ledger without deleting cache contents. New discoveries start protected.
+
+```sh
+~/.local/bin/offload-cache plan
+~/.local/bin/offload-cache list
+# From a registered Rust workspace
+~/.local/bin/offload-cargo check
+~/.local/bin/offload-cargo check
+~/.local/bin/offload-cache status
+```
+
+Repeat builds should reuse the same path. Check `logical_bytes` in `list` for small caches. The manager counts files by size, including linked paths. It shares the largest reservation for a given path and records actual growth when each build exits. A new cache reserves 2 GiB by default, then uses observed sizes. An over-budget request can run with incremental compilation disabled for that invocation. No quota limits total disk usage. Binaries, dependencies, other accounts and unwrapped commands can still consume space.
+
+| Default | Behavior once enabled |
+|---|---|
+| 100 GiB | Combined estimated limit for this account’s registered workspaces |
+| 75 GiB | Lower target when reclaiming eligible caches idle at least 12 hours under pressure |
+| 6–12 hours | Consider only if still over budget. Stop once the request fits |
+| Below 6 hours | Protected from pressure cleanup |
+| 48 idle hours | Eligible for routine expiry |
+| 30 minutes | Optional timer interval |
+
+Only configured profiles under `WORKSPACE/target/PROFILE/incremental` are eligible. The manager checks Git status, the Cargo tag, file layout, pins, processes and locks. Unknown layouts stay in place. Missing or unsupported toolchain metadata can cause a build to run uncached. Custom target locations, cross-compilation, custom aliases, tools invoking Cargo internally and nonstandard filesystems require separate validation.
+
+Use `offload-cache pin /absolute/workspace` before long-running work. Use `offload-cache unpin /absolute/workspace` only when the owner releases the pin. A `.offload-keep` marker in a workspace also protects it.
+
+## 5. Optional automatic cleanup
+
+Inspect `plan`, `list` and the private configuration first. An empty plan on day one is expected. Review another plan once caches have aged. Leave cleanup off if the assumptions above do not match your environment.
+
+**Setting `automatic_cleanup` to `true` permits irreversible removal of eligible incremental data at build admission and during a sweep.** That takes effect on the next invocation even without a timer. The next build may need to recompile. When disabled, `sweep` only previews. To add scheduled checks after opting in and installing with `--units`, run the following as your normal user.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now offload-kit-cache.timer
+systemctl --user status offload-kit-cache.timer
+```
+
+Optional for restricted agents sharing the same trusted user account, `systemctl --user enable --now offload-kit-cache-pressure.path` lets a host worker consider pending requests using the same guards. The worker runs with your user permissions. Leave it off if you do not want background admission checks. An unanswered request can run uncached. The timer runs while the user service manager is active and can catch up after a missed interval.
+
+## Pause or uninstall
+
+Set `automatic_cleanup` back to `false` first. Disable the units you enabled with `systemctl --user disable --now offload-kit-cache.timer offload-kit-cache-pressure.path`. Let active builds and services finish. Stop invoking the wrapper and remove the optional instruction lines you added. Inspect the links listed in step 2 and unlink only those pointing into the installed runtime. Run `systemctl --user daemon-reload` after unlinking units. You can then retire the runtime folder. Preserve private notes, pins, registry and settings while reviews or references remain in use. No uninstall step requires touching media or build trees.

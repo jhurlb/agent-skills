@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the shared local Rust incremental cache budget
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB %h/.local/share/offload-kit/lib/offload_cache.py sweep
+WorkingDirectory=%h
+UMask=0077
+Nice=12
+IOSchedulingClass=idle
+NoNewPrivileges=true
+TimeoutStartSec=15min

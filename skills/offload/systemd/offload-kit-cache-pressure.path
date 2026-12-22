@@ -1,0 +1,8 @@
+[Unit]
+Description=Check pending Rust cache reservations from restricted builds
+
+[Path]
+PathExists=%h/.local/state/offload-kit/pressure
+
+[Install]
+WantedBy=default.target

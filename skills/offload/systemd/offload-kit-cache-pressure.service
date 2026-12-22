@@ -1,0 +1,10 @@
+[Unit]
+Description=Check local cache space for waiting Rust builds
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB %h/.local/share/offload-kit/lib/offload_cache.py pressure
+WorkingDirectory=%h
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=5min

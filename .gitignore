@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+.DS_Store
+*.log
+*.sqlite*
+*.zip
+config.json
+PERSONAL.md
+private-terms.txt
+lessons.json
+ledger.json
+media-*.verified

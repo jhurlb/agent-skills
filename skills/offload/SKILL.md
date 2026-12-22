@@ -1,0 +1,44 @@
+---
+name: offload
+description: Configure or use the Linux Offload kit for registered Rust build caches and explicitly activated NFS or SMB media projects. Use before routing outputs, reusing results or managing one-time reviews on those projects. Cache-only users keep their usual creative workflow.
+---
+
+# Offload
+
+## Check what the owner enabled
+
+Reading this skill never activates anything. For setup, start with the [setup guide](README.md). A machine without a mounted, writable NFS or SMB share can use `--cache-only` for Rust. With neither Rust nor a share, skip installation. Never migrate existing files, change global output paths, mount storage or enable cleanup as a side effect of setup.
+
+Use the installed private project labels in `~/.config/offload-kit/config.json` and instructions in `~/.config/offload-kit/PERSONAL.md`. Keep settings, paths, logs and approval records private. Replace uppercase placeholders in commands with actual values.
+
+- **Ordinary creative work.** If the kit has never been installed, the project is outside its scope or the owner chose cache-only mode, use the project's usual workflow. Do not require a NAS, block concept creation or call media commands. If a network destination was specifically requested, report missing setup before routing.
+- **Configured media.** For a registered label run `~/.local/bin/offload-media status PROJECT`. On `inactive`, leave current output settings alone. Only `active` enables the three media sections below. On errors or a previously enabled destination becoming unavailable, preserve unsaved work and pause the affected network write. Report the problem. Never reinterpret a failed NAS check as permission to switch to local storage.
+- **Rust builds.** Use the build section only for registered workspaces with a configured Cargo executable. Media-only setup leaves builds alone.
+
+## Check for a reusable result first
+
+- For a finished file you want to copy, run `~/.local/bin/creative-reuse match PROJECT SOURCE_FILE`. For a repeatable job with a complete manifest for one output, run `~/.local/bin/creative-reuse lookup PROJECT RECIPE_FILE` before generating it. Include input hashes, revision, tool and model versions, settings, seed, format and output role. Skip recipe reuse for a fresh variation, incomplete inputs, nondeterministic work or a requested rerun.
+- Exit 0 returns a verified same-project file. Reuse its exact path for read-only work only when its version, approval, companion files, permissions and retention fit. Never pass it to a writer. Exit 1 means no verified match. On other errors report the issue. Keep editable outputs independent. Never merge or delete duplicates automatically, replace files with hard links or reuse disposable reviews.
+- After closing and validating a durable result intended for future reuse, run `~/.local/bin/creative-reuse record PROJECT ABSOLUTE_NAS_FILE`, optionally adding `--recipe RECIPE_FILE`. Record only finalized outputs. The private index stores paths and hashes. A duplicate report leaves both files intact. Coordinate simultaneous identical jobs with one producer and share the finished path.
+
+## New project media
+
+1. Choose `reference`, `concepts`, `production`, `audio`, `review`, `exports`, `studies` or `packages`. Request a fresh run with `~/.local/bin/creative-output PROJECT SECTION TASK --create`. Use short labels with letters, digits, underscores or hyphens.
+2. Pass the returned directory directly to the writer, including for sidecars and temporary encodes. Stop and report a failed mount, unwritable folder or writer that cannot honor the path. Never silently fall back to local disk.
+3. Check the actual destination. Report the exact run path and relevant source revision to the next agent. Preserve approved versions. Never select a revision solely by modification time.
+4. Keep tracked files, active inputs, dependencies, secrets and profiles where the project needs them. Avoid blanket redirects. Existing media needs a separate dependency review, verified transfer, recovery plan and authorization before removal.
+
+## One-time review
+
+Before starting a disposable review, check process visibility as described below and warn the owner if deletion is blocked. Start with `~/.local/bin/creative-review start PROJECT TASK`. Return the ID and directory to the owner. Send only disposable review output there. Use `creative-review list` to locate runs, `hold ID` for unresolved failures and `keep ID` for permanent retention. Reopen a held review only after resolution with owner approval. Run `creative-review finish ID` only when the owner explicitly finishes that specific review and requests deletion, after closing all writers and viewers. No automatic expiry. A passing test gives no deletion permission.
+
+## Rust builds
+
+Reuse a suitable worktree when possible. Keep source and builds local. Run `~/.local/bin/offload-cargo` with normal Cargo arguments in a registered workspace. Configure the calling tool to use that executable if supported. Report unwrapped commands, admission warnings or an unavailable ledger. Never force incremental caching to bypass the shared budget.
+
+Use `~/.local/bin/offload-cache plan` to preview and `list` to review ages and pins. Only pin or unpin a registered workspace on owner instruction. Leave cleanup opt-in and budget changes to the owner. Never remove a target tree or override holds. If the cache cannot fit safely, allow the launcher to disable incremental compilation for that invocation.
+
+## When cleanup is blocked
+
+- Run `~/.local/bin/offload-cache check-processes` on the host to check local visibility without changing the ledger. A restricted or incomplete view blocks review deletion and cache eviction. Report the hold and check free space. Keep using the launcher. A build may run without incremental caching. Never ignore a denied process, elevate the cleaner or remove files by hand to bypass this guard.
+- Confirm that other machines have closed the review before requesting deletion. The local check cannot see remote clients. Treat an unfamiliar record, marker, protection flag, ID or changed share as protected. Preserve the folder, original metadata and holds. Check the matching tool version and mapping. Never strip fields, shorten an ID, recreate a marker or retry with an older helper to force removal.

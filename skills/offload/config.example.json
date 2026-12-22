@@ -1,0 +1,22 @@
+{
+  "media": {
+    "mount": "",
+    "source": "",
+    "folder": "Creative"
+  },
+  "projects": {
+    "Project-A": [],
+    "Project-B": []
+  },
+  "cache": {
+    "cargo": "",
+    "profiles": ["debug"],
+    "budget_gib": 100,
+    "target_gib": 75,
+    "initial_gib": 2,
+    "expiry_hours": 48,
+    "preferred_hours": 12,
+    "minimum_hours": 6,
+    "automatic_cleanup": false
+  }
+}

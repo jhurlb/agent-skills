@@ -1,0 +1,4 @@
+interface:
+  display_name: "Article Editor"
+  short_description: "Edit prose, check evidence and plan useful visuals"
+  default_prompt: "Use $article-editor to edit this draft for its readers, verify its claims, and choose where a visual or interaction would help."
