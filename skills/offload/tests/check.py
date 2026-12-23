@@ -287,6 +287,106 @@ class Kit(SafetyTests, unittest.TestCase):
         review.state.mkdir(mode=0o700)
         command(cls.bin / "offload-cache", "plan")
 
+    def test_scoped_review_inspector(self):
+        observer = runpy.run_path(str(SOURCE / "inspector/observer.py"))
+        match = observer["review_path"]
+        root = b"/mnt/test/Creative"
+        ident = b"20261019T110010Z_Task_0123456789abcdef"
+        top = root + b"/Project-A/04-Review/One-Time/" + ident
+        self.assertTrue(match(root, top))
+        self.assertTrue(match(root, top[:-4]))
+        for path in (root, top[:-1], top + b"/file", top.replace(b"Creative", b"Creative2"),
+                     top.replace(b"Project-A", b".."), top.replace(b"One-Time", b"saved"),
+                     top.replace(b"04-Review", b"05-Exports"), top + b"\n"):
+            self.assertFalse(match(root, path))
+        # A review caller exempts exactly one handle. Its own other files still count.
+        with tempfile.TemporaryDirectory() as d:
+            proc = Path(d)
+            (proc / "fd").mkdir()
+            (proc / "exe").symlink_to("/usr/bin/python3")
+            (proc / "cwd").symlink_to("/")
+            exempt = proc / "fd/3"
+            exempt.symlink_to(top)
+            self.assertFalse(observer["process_busy"](proc, top, exempt))
+            self.assertTrue(observer["process_busy"](proc, top))
+            (proc / "fd/4").symlink_to(top + b"/proof")
+            self.assertTrue(observer["process_busy"](proc, top, exempt))
+
+    def test_review_inspector_requires_fresh_explicit_finish(self):
+        fake = review.helper["allocate"].__globals__
+        api = review._health["review_idle"].__globals__
+        with (tempfile.TemporaryDirectory() as temp,
+              patch.object(review, "inspector_state", Path(temp)),
+              patch.dict(fake, verify=lambda *a: None),
+              patch.object(review, "verify"),
+              patch.dict(review._processes, host_visible=lambda: True),
+              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
+            item = review.start("Project-A", "review-test")
+            ident = item["id"]
+            folder = review.location(item)
+            proof = folder / "report"
+            proof.write_text("preserve")
+            registry = review.state / (ident + ".json")
+            before = registry.read_bytes()
+            with patch.dict(api, exchange=lambda message: b"ready"):
+                self.assertRaises(ValueError, review.preflight, True)
+            self.assertIsNone(review.selection())
+            with patch.dict(api, exchange=lambda message: b"reviewok"):
+                review.preflight(True)
+                self.assertEqual(review.selection(), str(review.review_base))
+            requests = []
+            def clear(message):
+                requests.append(message)
+                self.assertTrue(message.startswith(b"review-v1\0"))
+                self.assertEqual(message.split(b"\0")[2], os.fsencode(folder))
+                return b"clear"
+            with patch.dict(api, exchange=clear):
+                review.change("check", ident)
+                self.assertRaises(ValueError, review.change, "finish", ident[:-1])
+                self.assertRaises(ValueError, review.change, "approve", ident)
+                self.assertEqual(len(requests), 1)
+            self.assertEqual(registry.read_bytes(), before)
+            for response in (b"unknown", b"busy", b"idle", b"reviewok", b"outside", b"clear\n", b""):
+                with patch.dict(api, exchange=lambda message: response):
+                    self.assertRaises(ValueError, review.change, "finish", ident)
+            def timeout(message):
+                raise TimeoutError()
+            with patch.dict(api, exchange=timeout):
+                self.assertRaises(TimeoutError, review.change, "finish", ident)
+            self.assertEqual(registry.read_bytes(), before)
+            self.assertEqual(proof.read_text(), "preserve")
+            with patch.dict(api, exchange=clear):
+                review.change("hold", ident)
+                self.assertRaises(ValueError, review.change, "finish", ident)
+                review.change("reopen", ident)
+                self.assertEqual(len(requests), 1)
+                self.assertTrue(proof.exists())
+                review.change("finish", ident)
+                self.assertEqual(len(requests), 2)
+                self.assertFalse(folder.exists())
+                self.assertEqual(review.load_record(registry)["status"], "finished")
+                self.assertRaises(ValueError, review.change, "finish", ident)
+
+    def test_review_selection_does_not_change_cache(self):
+        health = cache._health
+        fake = dict(cache._processes, paths=lambda **kwargs: set(), host_visible=lambda: True)
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            marker = state / "review-inspector-v1.json"
+            review.write(marker, {"mode": "review-v1", "base": "/mnt/test/Creative"})
+            api = health["review_probe"].__globals__
+            with patch.dict(api, exchange=lambda message: b"ready"):
+                result = health["diagnostics"](fake, state)
+                self.assertTrue(result["complete"])
+                self.assertFalse(result["review_complete"])
+            with patch.dict(api, exchange=lambda message: b"reviewok"):
+                result = health["diagnostics"](fake, state)
+                self.assertTrue(result["review_complete"])
+                self.assertEqual(result["review_mode"], "inspector")
+                self.assertEqual(result["mode"], "direct")
+                marker.write_text('{"mode":"unknown"}')
+                self.assertFalse(health["diagnostics"](fake, state)["review_complete"])
+
     def test_inspector_protocol_and_holds(self):
         helper = cache._health
         api = helper["inspect"].__globals__

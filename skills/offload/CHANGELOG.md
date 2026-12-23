@@ -1,5 +1,11 @@
 # Offload changes
 
+## 1.2.0
+
+- Added optional inspection of one-time NAS review folders through the same read-only service, with a separate administrator scope and user selection.
+- Added `creative-review check` and `check ID`. Neither saves approval. Only an explicit `finish ID` can remove one open review. Cache timers never finish reviews.
+- The 1.1.0 observer is eligible for an explicit upgrade after verification. Existing cache and review records keep their formats.
+
 ## 1.1.0
 
 - Preview and installation check current process visibility. Cache and review results are separate.

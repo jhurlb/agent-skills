@@ -113,7 +113,7 @@ def main():
             print("Cache cleanup blocked.", check["reason"], "Builds can continue.")
             print("Run offload-cache check-processes on the host before opting in.")
         if not check["review_complete"]:
-            print("Disposable review removal blocked. The cache inspector cannot authorize it.")
+            print("Review inspection blocked. See Optional review inspection before relying on removal.")
     if args.media is not None:
         if not (CONFIG / "config.json").is_file():
             sys.exit("Run install.py --init-config first. Configure a real mounted NFS or SMB share. For Rust alone use --cache-only.")

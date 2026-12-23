@@ -1,4 +1,4 @@
-"""User-side inspector protocol and read-only health checks for the cache."""
+"""User-side inspector protocol and read-only health checks for caches and reviews."""
 import contextlib
 import json
 import os
@@ -77,6 +77,50 @@ def inspect(top=None):
     raise Unavailable("Incomplete inspector result. Cleanup stopped.")
 
 
+def review_selection(state):
+    """Independent of the Cargo selection. Never fall back on a damaged record."""
+    path = state / "review-inspector-v1.json"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        s = os.fstat(fd)
+        if (not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid() or s.st_mode & 0o077
+                or s.st_nlink != 1 or s.st_size > 8192 or path.resolve() != path):
+            raise Unavailable("Unsafe review inspector selection. Preserve the review.")
+        raw = stream.read()
+    data = json.loads(raw)
+    if (not isinstance(data, dict) or set(data) != {"mode", "base"}
+            or data["mode"] != "review-v1" or not isinstance(data["base"], str)
+            or not data["base"].startswith("/") or raw != (json.dumps(data) + "\n").encode()):
+        raise Unavailable("Unexpected review inspector selection. Preserve the review.")
+    return data["base"]
+
+
+def review_probe(base):
+    if exchange(b"review-probe-v1\0" + os.fsencode(base)) != b"reviewok":
+        raise Unavailable("Review inspection unavailable. Check the approved share and inspector version.")
+
+
+def review_idle(path, fd):
+    """Use the already validated handle. A cache response can never clear a review."""
+    top = os.fsencode(path)
+    link = os.fsencode(f"/proc/self/fd/{fd}")
+
+    def same():
+        return (os.readlink(link) == top and stat.S_ISDIR(os.fstat(fd).st_mode)
+                and os.path.samestat(os.fstat(fd), os.lstat(path)))
+
+    if not same():
+        raise Unavailable("Review path changed.")
+    outcome = exchange(b"review-v1\0" + str(fd).encode() + b"\0" + top)
+    if outcome == b"busy":
+        raise Unavailable("Review is still in use. Close its writer or viewer first.")
+    if outcome != b"clear" or not same():
+        raise Unavailable("Review inspection incomplete or folder changed. Preserve the review.")
+
+
 def diagnostics(processes, state, force=False):
     result = {"complete": False, "review_complete": False, "mode": "direct"}
     try:
@@ -94,6 +138,17 @@ def diagnostics(processes, state, force=False):
             result.pop("reason", None)
     except (OSError, ValueError) as exc:
         result.update(complete=False, reason=error(exc))
+    result["review_mode"] = "direct"
+    try:
+        base = review_selection(state)
+        if base is not None:
+            result.update(review_mode="inspector", review_complete=False)
+            if not processes["host_visible"]():
+                raise Unavailable("Check reviews from the host.")
+            review_probe(base)
+            result["review_complete"] = True
+    except (OSError, ValueError, RecursionError) as exc:
+        result.update(review_complete=False, review_reason=error(exc))
     return result
 
 

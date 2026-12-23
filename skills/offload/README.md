@@ -110,7 +110,7 @@ Confirm the version, approvals, dependencies, permissions and lifetime before re
 
 ### Manage disposable reviews
 
-Before starting a disposable review, run `~/.local/bin/offload-cache check-processes` on the host. If the scan is incomplete, the tool cannot remove the review until visibility is restored. It cannot see remote writers or processes belonging to other accounts.
+Before starting a disposable review, run `~/.local/bin/creative-review check` on the host. If a protected desktop process blocks visibility, see [optional review inspection](#optional-review-inspection). If the scan is incomplete, the tool cannot remove the review until visibility is restored. It cannot see remote writers or processes belonging to other accounts.
 
 ```sh
 ~/.local/bin/creative-review start Project-A FirstLook
@@ -121,6 +121,7 @@ Save the ID from standard error and the path from standard output. These runs ha
 
 | Action after `creative-review` | When to use it |
 |---|---|
+| `check ID` | Check an open review in place without saving approval or removing files |
 | `hold ID` | A failure needs investigation |
 | `reopen ID` | The owner has resolved a held issue |
 | `keep ID` | Save the whole run permanently in place |
@@ -128,15 +129,48 @@ Save the ID from standard error and the path from standard output. These runs ha
 
 Close all readers and writers, including on other machines. The local process check cannot see remote clients. Use the original account, share and project mapping. An unavailable marker, unexpected link, changed directory identity or incomplete process view can block cleanup. Investigate and preserve the files. A passing test never authorizes cleanup of a review.
 
+### Upgrade the user tools first
+
+Skip this section on a fresh install. The ordinary installer stops if an older runtime differs. The system observer and user tools are updated separately.
+
+1. Pause new builds and review commands. Stop the Offload user timers and pressure watcher you enabled and let running jobs finish. Back up `~/.config/offload-kit` and `~/.local/state/offload-kit` together, preserving permissions. Keep automatic cleanup off during the upgrade.
+2. From a separate checkout of this release, run the isolated tests. Archive the existing `~/.local/share/offload-kit` directory under a new name without overwriting an earlier backup. Leave the settings, registry, markers and existing command links in place.
+3. Repeat the preview and install commands for [your setup](#2-choose-your-setup) with your original agent and unit options. For enabled media, use the existing project and mapping with `--media`. Confirm `offload-media status PROJECT` reports `active`. If installation stops, keep cleanup paused and restore the archived runtime to its original location before resuming work. Never mix revisions or run both copies.
+4. Check `creative-review list` against existing records, follow the optional inspector steps below and check the build plan before resuming previously enabled jobs. Reload the user manager if using systemd units.
+
+### Optional review inspection
+
+Skip this if direct inspection works or you have no verified media destination. This option reuses the [optional system inspector](#optional-cache-inspection) and its existing account socket. Read the service permissions and risks there first. The review scope requires separate administrator approval. Cache inspection alone cannot check NAS reviews.
+
+1. Use the same local workspace parent as the cache inspector. Choose the configured media base directly under your mounted NFS or SMB share. Substitute your actual paths below. Run from the complete Offload directory as your ordinary account.
+
+```sh
+/usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects" --reviews /mnt/share/Creative
+```
+
+2. Inspect the preview. Only after the administrator approves this scope, install the change and select the review inspector. The installer recognizes the exact original 1.1.0 observer for upgrade. It refuses unexpected files and keeps the original cache scope and units. The review policy file under `/etc` contains the local media base path. The service accepts review queries only for a directory handle matching `PROJECT/04-Review/One-Time/REVIEW_ID` below it.
+
+```sh
+/usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects" --reviews /mnt/share/Creative --install &&
+  ~/.local/bin/creative-review use-inspector &&
+  ~/.local/bin/creative-review check
+```
+
+3. For an existing open review, use `creative-review check ID` with its exact ID. This checks the current share, marker, registry, file tree and local process activity without recording approval. The service reports activity only. It never opens the requested NAS path or deletes files. A missing service, timeout, invalid selection or unknown result blocks removal. A process can open files after a scan, and other machines remain invisible. Stop writers and viewers on every machine before finishing.
+
+**Only `creative-review finish ID` requests removal**, immediately and for one open ID. Issue that command only when the owner explicitly marks that review finished and asks for its disposable files to be removed. The command repeats the checks. A failed attempt stores no pending deletion. Removal is sequential. If interrupted during removal, preserve the remaining files and investigate before any new request. A held review needs an explicit reopen, then separate approval to finish. Saved reviews remain protected. The command itself expresses approval. It cannot tell a human from another program running under the same account.
+
+The private selection lives in `~/.local/state/offload-kit/review-inspector-v1.json`. It is independent of cache selection and the cleanup schedule. If retiring the service, suspend finish requests, archive the review selection deliberately and confirm direct visibility before trying to finish again. Preserve all registry entries and review markers.
+
 ### When cleanup stops
 
-The installer checks visibility during preview and installation. Recheck from a normal host shell with `~/.local/bin/offload-cache check-processes`. It leaves the ledger and reviews untouched. Exit 0 means the cache probe passed at that moment. Exit 1 means cleanup is blocked. **Always read `review_complete` separately** before relying on review removal. Only a direct scan can satisfy the review guard. Close remote clients separately.
+The installer checks visibility during preview and installation. Recheck from a normal host shell with `~/.local/bin/offload-cache check-processes`. It leaves the ledger and reviews untouched. Exit 0 means the cache probe passed at that moment. Exit 1 means cache inspection is blocked. **Always read `review_complete` separately** before relying on review removal. The review scan defaults to direct inspection. A separate opt-in can use the same system service for a narrow review scope. Run `creative-review check ID` to verify the actual open folder and its marker. Close remote clients separately.
 
 A protected process can deny inspection on a normal desktop. A container, a restricted process mount or a host without systemd as PID 1 can also fail the check. Keep using the build launcher. An over-budget build can run without incremental compilation. Never elevate the cleaner, change system privacy settings or exempt processes by name. For an ordinary systemd host with protected same-account processes, see [optional cache inspection](#optional-cache-inspection).
 
 New review IDs end in 16 hexadecimal digits. New registry records and markers use format 2 and bind the review to the configured share and path. Older commands reject the new IDs. The current command also understands exact legacy records with 12-digit suffixes. These have no recorded share identity, so keep the original mapping. A successful read never grants deletion permission. Unknown fields, duplicate keys, unfamiliar versions and marker mismatches block changes. If a record is reported as protected, keep its metadata intact and check the original tool version and settings.
 
-When upgrading, stop new cleanup requests and let running jobs finish. Back up settings, registry and ledger together. Keep the two helpers and `lib/offload_processes.py` from one revision. Check the installer preview for conflicts. A previous release cannot manage newer reviews safely. Never edit IDs or markers to downgrade.
+When upgrading, stop new cleanup requests and let running jobs finish. Back up settings, registry and ledger together. Keep the two helpers, `lib/offload_health.py` and `lib/offload_processes.py` from one revision. Check the installer preview for conflicts. A previous release cannot manage newer reviews safely. Never edit IDs or markers to downgrade.
 
 ## 4. Verify the build budget
 
@@ -197,7 +231,7 @@ Use this only when a **direct host scan** cannot inspect protected same-account 
 /usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects"
 ```
 
-3. **Administrator decision.** The separate installer uses sudo to place root-owned files and enable a persistent system socket. The short-lived service uses a separate dynamic identity with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH`. These are powerful permissions. The code limits its answers to same-account workspace activity. Kernel capabilities themselves are broader. Systemd restricts filesystem writes, networking, process tracing and memory access system calls. No capability is assigned to the Python executable, agents or cleaner. Use an administrator-reviewed copy and decline this option if that trust is inappropriate. The ordinary installer never starts this service.
+3. **Administrator decision.** The separate installer uses sudo to place root-owned files and enable a persistent system socket. The short-lived service uses a separate dynamic identity with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH`. These are powerful permissions. The code limits its answers to same-account activity in the approved workspace and optional review scopes. Kernel capabilities themselves are broader. Systemd restricts filesystem writes, networking, process tracing and memory access system calls. No capability is assigned to the Python executable, agents or cleaner. Use an administrator-reviewed copy and decline this option if that trust is inappropriate. The ordinary installer never starts this service.
 4. After approval only, install and test the socket. This requires systemd, Linux procfs, sudo, system Python and root-controlled system directories including `/usr/local/lib`.
 
 ```sh
@@ -208,7 +242,7 @@ Use this only when a **direct host scan** cannot inspect protected same-account 
 5. Setup checks idle, busy and idle again using a temporary directory and a short-lived process. Repeat just that test with `/usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects" --check`. If the probe succeeds, select it for this installation with `~/.local/bin/offload-cache use-inspector`. Recheck `check-processes` and `plan`. The service checks a directory descriptor belonging to the authenticated caller against the approved scope. Each workspace is checked again while holding Cargo locks. A timeout, unexpected reply, missing socket or incomplete scan stops cleanup. The process snapshot can race with later activity. A quiet probe alone never establishes workspace eligibility.
 6. Review any older eligible caches before enabling automatic cleanup in [Optional automatic cleanup](#5-optional-automatic-cleanup). Existing caches can qualify immediately. Keep the switch off if anything is unexpected.
 
-The separate installer refuses to overwrite differing files. To retire it, turn off automatic cleanup, stop your timers and let running jobs finish. Have the administrator disable `offload-inspect-UID.socket` with `systemctl disable --now`, replacing UID with your numeric account ID. Inspect the root-owned files listed by the preview before retiring them. Preserve the private `inspector-v1.json` selection until a deliberate return to direct mode. To return, with cleanup disabled, archive that file from `~/.local/state/offload-kit/` and verify the direct scan before opting in again.
+The installer refuses differing files except for the exact 1.1.0 observer during an explicit review upgrade. To retire it, turn off automatic cleanup, stop your timers and let running jobs finish. Have the administrator disable `offload-inspect-UID.socket` with `systemctl disable --now`, replacing UID with your numeric account ID. Inspect the root-owned files listed by the preview before retiring them. Preserve the private `inspector-v1.json` selection until a deliberate return to direct mode. To return, with cleanup disabled, archive that file from `~/.local/state/offload-kit/` and verify the direct scan before opting in again.
 
 ## Pause or uninstall
 

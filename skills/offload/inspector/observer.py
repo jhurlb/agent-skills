@@ -1,11 +1,13 @@
-"""One cache visibility question on an authenticated systemd socket. Linux only.
+"""One cache or review visibility question on an authenticated systemd socket. Linux only.
 
 Installed as a root-owned standalone file. No imports from Offload, the caller,
 or the workspace. No pathname from a request is ever opened.
 """
 import os
 from pathlib import Path
+import re
 import socket
+import stat
 import struct
 import sys
 
@@ -35,9 +37,11 @@ def visible():
                for s in opts)
 
 
-def process_busy(proc, top):
+def process_busy(proc, top, exclude=None):
     directory = proc / "fd"
     for link in (proc / "cwd", proc / "exe", *directory.iterdir()):
+        if link == exclude:
+            continue
         try:
             name = os.readlink(os.fsencode(link))
         except (FileNotFoundError, ProcessLookupError):
@@ -52,8 +56,8 @@ def process_busy(proc, top):
     return False
 
 
-def scan(uid, pid, top):
-    """The cleaner holds Cargo descriptors, so exempt only that socket peer."""
+def scan(uid, pid, top, review_fd=None):
+    """Cargo holds multiple locks. For reviews exclude just the verified directory FD."""
     if not visible():
         return b"unknown"
     peer = False
@@ -64,10 +68,13 @@ def scan(uid, pid, top):
             ids, dead = status(proc)
             if int(proc.name) == pid:
                 peer = not dead and ids == (uid,) * 4
-                continue
+                if not peer:
+                    return b"unknown"
+                if review_fd is None:
+                    continue
             if uid not in ids or dead:
                 continue
-            if process_busy(proc, top):
+            if process_busy(proc, top, review_fd):
                 return b"busy"
             if status(proc)[0] != ids:
                 return b"unknown"
@@ -84,6 +91,29 @@ def scan(uid, pid, top):
     return b"idle" if peer else b"unknown"
 
 
+def review_scope(uid):
+    path = Path(f"/etc/offload-inspect-{uid}.reviews")
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022
+            or info.st_size > 4096 or info.st_nlink != 1):
+        raise ValueError
+    base = path.read_bytes().removesuffix(b"\n")
+    if (not base.startswith(b"/") or b"\n" in base or b"\0" in base
+            or len(base.split(b"/")) < 3
+            or any(c in (b"", b".", b"..") for c in base[1:].split(b"/"))):
+        raise ValueError
+    return base
+
+
+def review_path(base, top):
+    if not top.startswith(base + b"/"):
+        return False
+    return re.fullmatch(
+        rb"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}/04-Review/One-Time/"
+        rb"[0-9]{8}T[0-9]{6}Z_[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}_"
+        rb"(?:[a-f0-9]{12}|[a-f0-9]{16})", top[len(base)+1:]) is not None
+
+
 def answer(uid, scope, conn):
     pid, user, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
     if uid <= 0 or user != uid or pid <= 1 or os.getuid() in (uid, 0):
@@ -98,10 +128,20 @@ def answer(uid, scope, conn):
         return b"unknown"
     if request == b"probe-v1":
         return b"ready" if scan(uid, pid, None) == b"idle" else b"unknown"
+    if request.startswith(b"review-probe-v1\0"):
+        if request.split(b"\0", 1)[1] != review_scope(uid):
+            return b"outside"
+        return b"reviewok" if scan(uid, pid, None) == b"idle" else b"unknown"
     version, number, top = request.split(b"\0", 2)
-    if version != b"workspace-v1" or not number.isdigit() or len(number) > 9:
+    if not number.isdigit() or len(number) > 9 or str(int(number)).encode() != number:
         return b"unknown"
-    if (not scope.startswith(b"/") or scope.endswith(b"/")
+    review = version == b"review-v1"
+    if review:
+        if not review_path(review_scope(uid), top):
+            return b"outside"
+    elif version != b"workspace-v1":
+        return b"unknown"
+    elif (not scope.startswith(b"/") or scope.endswith(b"/")
             or not top.startswith(scope + b"/")
             or any(p in (b"", b".", b"..") for p in top[1:].split(b"/"))):
         return b"outside"
@@ -110,12 +150,16 @@ def answer(uid, scope, conn):
     flags = next(int(line.split()[1], 8) for line in
                  (descriptor.parent.parent / "fdinfo" / descriptor.name).read_bytes().splitlines()
                  if line.startswith(b"flags:"))
-    required = os.O_PATH | os.O_DIRECTORY
+    required = os.O_DIRECTORY | (os.O_NOFOLLOW if review else os.O_PATH)
+    if review and flags & (os.O_ACCMODE | os.O_PATH):
+        return b"unknown"
     if (flags & required) != required or os.readlink(os.fsencode(descriptor)) != top:
         return b"unknown"
-    outcome = scan(uid, pid, top)
+    outcome = scan(uid, pid, top, descriptor if review else None)
     if os.readlink(os.fsencode(descriptor)) != top:
         return b"unknown"
+    if review and outcome == b"idle":
+        return b"clear"
     return outcome
 
 

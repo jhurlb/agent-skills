@@ -20,6 +20,9 @@ verify = helper["verify"]
 state = Path.home() / ".local/state/offload-kit/reviews"
 marker = ".creative-one-time.json"
 _processes = runpy.run_path(str(Path(__file__).resolve().with_name("offload_processes.py")))
+_health = runpy.run_path(str(Path(__file__).resolve().with_name("offload_health.py")))
+inspector_state = state.parent
+review_base = ROOT / helper["BASE"]
 
 
 def require(ok, msg):
@@ -181,7 +184,41 @@ def open_parent(r):
         raise
 
 
+def selection():
+    base = _health["review_selection"](inspector_state)
+    require(base is None or base == str(review_base), "Review inspector mapping changed.")
+    return base
+
+
+def preflight(enable=False):
+    require(_processes["host_visible"](), "Run the review check from a host shell.")
+    base = selection()
+    if enable or base is not None:
+        fd = os.open(review_base, FLAGS)
+        try:
+            verify(fd, True)
+            require(review_base.resolve() == review_base, "Unexpected review base.")
+            _health["review_probe"](review_base)
+            verify(fd, True)
+        finally:
+            os.close(fd)
+        if enable and base is None:
+            inspector_state.mkdir(mode=0o700, parents=True, exist_ok=True)
+            s = inspector_state.stat()
+            require(inspector_state.resolve() == inspector_state and s.st_uid == os.getuid()
+                    and not s.st_mode & 0o077, "Review settings must be private.")
+            write(inspector_state / "review-inspector-v1.json",
+                  {"mode": "review-v1", "base": str(review_base)})
+        print("Review inspector available. No review has been approved or removed.")
+    else:
+        _processes["paths"]()
+        print("Direct review scan available. No review has been approved or removed.")
+
+
 def idle(path, review_fd):
+    if selection() is not None:
+        _health["review_idle"](path, review_fd)
+        return
     for name in _processes["paths"](exclude_fd=review_fd):
         require(
             name != str(path) and not name.startswith(str(path) + "/"),
@@ -269,7 +306,7 @@ def change(action, name):
         print(r["status"], location(r))
         return
     require(
-        action == "finish" and r["status"] == "open",
+        action in ("check", "finish") and r["status"] == "open",
         "A held review must be explicitly reopened first.",
     )
     require(
@@ -282,10 +319,18 @@ def change(action, name):
         try:
             validate(fd, r)
             tree = inspect(fd)
+            mode = selection()
             idle(location(r), fd)
             validate(fd, r)
             require(inspect(fd) == tree, "Review changed. Stop the writer first.")
             require(load_record(path) == r, "Review protections changed during cleanup.")
+            require(selection() == mode, "Review inspection settings changed.")
+            require(os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False)),
+                    "Review directory changed.")
+            if action == "check":
+                print("Local checks passed. No approval saved or files removed. Check other clients separately.")
+                return
+            require(action == "finish", "Explicit finish and one exact open review ID required.")
             retire(fd, tree)
             validate(fd, r)
             require(os.listdir(fd) == [marker], "New content appeared during cleanup.")
@@ -311,6 +356,8 @@ def main():
     init = actions.add_parser("start", help="Create a disposable review and print its NAS path")
     init.add_argument("project", type=helper["component"])
     init.add_argument("task", type=helper["component"])
+    actions.add_parser("use-inspector", help="Opt in to the installed review inspector only")
+    actions.add_parser("check", help="Check local visibility or one exact open review without deletion").add_argument("id", nargs="?")
     actions.add_parser("list", help="Show review IDs, state and paths")
     for a, desc in [
         ("finish", "Delete a single open one-time review now"),
@@ -321,13 +368,20 @@ def main():
         actions.add_parser(a, help=desc).add_argument("id")
     args = p.parse_args()
     os.umask(0o077)
-    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if args.action == "use-inspector" or (args.action == "check" and args.id is None):
+        preflight(enable=args.action == "use-inspector")
+        return
+    if args.action != "check":
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(
         state.resolve() == state
         and state.stat().st_uid == os.getuid()
         and not state.stat().st_mode & 0o077,
         "Review registry must be private.",
     )
+    if args.action == "check":
+        change("check", args.id)
+        return
     with open(state / "lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if args.action == "start":

@@ -30,7 +30,9 @@ Use the installed private project labels in `~/.config/offload-kit/config.json` 
 
 ## One-time review
 
-Before starting a disposable review, check process visibility as described below and warn the owner if deletion is blocked. Start with `~/.local/bin/creative-review start PROJECT TASK`. Return the ID and directory to the owner. Send only disposable review output there. Use `creative-review list` to locate runs, `hold ID` for unresolved failures and `keep ID` for permanent retention. Reopen a held review only after resolution with owner approval. Run `creative-review finish ID` only when the owner explicitly finishes that specific review and requests deletion, after closing all writers and viewers. No automatic expiry. A passing test gives no deletion permission.
+Before starting a disposable review, check process visibility as described below and warn the owner if deletion is blocked. Start with `~/.local/bin/creative-review start PROJECT TASK`. Return the ID and directory to the owner. Send only disposable review output there. Use `creative-review list` to locate runs, `hold ID` for unresolved failures and `keep ID` for permanent retention. Reopen a held review only after resolution with owner approval. No automatic expiry. A passing test gives no deletion permission.
+
+Use `~/.local/bin/creative-review check ID` to check a specific open review without approving or deleting anything. Only run `~/.local/bin/creative-review finish ID` after the owner explicitly marks that exact review finished and requests deletion. Close all local and remote clients first. A check, a timer, a resolved failure, activation of the inspector or approval for a different ID never authorizes deletion. On a blocked finish, preserve the review and report the reason. Do not schedule a retry.
 
 ## Rust builds
 
@@ -40,7 +42,7 @@ Use `~/.local/bin/offload-cache plan` to preview and `list` to review ages and p
 
 ## When cleanup is blocked
 
-- On the host, run `~/.local/bin/offload-cache check-processes` before enabling cleanup or starting a disposable review. Read `complete` for cache inspection and `review_complete` separately for reviews. Both describe the current scan only. The optional system inspector can cover local caches only. A false review result always blocks review deletion.
+- On the host, run `~/.local/bin/offload-cache check-processes` before enabling cleanup or starting a disposable review. Read `complete` for cache inspection and `review_complete` separately for reviews. Both describe the current scan only. Cache and one-time review inspection are separate opt-ins on the same service. A false review result blocks deletion. Run `~/.local/bin/creative-review check` to check review readiness independently.
 - Run `~/.local/bin/offload-cache health` for free space, the last sweep and current visibility. Report holds and stale checks. Keep using the launcher, which may disable incremental compilation for one build. Never ignore denied processes, elevate the cleaner or delete held files manually.
 - The inspector is an optional, separately authorized system change. It requires administrator review of its capabilities, account and workspace scope. Never install it automatically or opt in on the owner's behalf without explicit approval. A failed check, missing service or uncertain result must preserve the cache. Never remove the selection file to work around a failed check.
 - Confirm that other machines have closed the review before requesting deletion. The local check cannot see remote clients. Treat an unfamiliar record, marker, protection flag, ID or changed share as protected. Preserve the folder, original metadata and holds. Check the matching tool version and mapping. Never strip fields, shorten an ID, recreate a marker or retry with an older helper to force removal.
