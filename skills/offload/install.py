@@ -4,6 +4,7 @@
 import argparse
 import os
 import shutil
+import runpy
 import sys
 from pathlib import Path
 
@@ -19,14 +20,17 @@ UNITS = (
     "offload-kit-cache.timer",
     "offload-kit-cache-pressure.service",
     "offload-kit-cache-pressure.path",
+    "offload-kit-health.service",
+    "offload-kit-health.timer",
 )
 PUBLIC = [
-    "lib/" + name + ".py" for name in ("media", "output", "review", "reuse", "offload_cache", "offload_processes", "settings")
+    "lib/" + name + ".py" for name in ("media", "output", "review", "reuse", "offload_cache", "offload_processes", "offload_health", "settings")
 ]
 PUBLIC += [
     "SKILL.md", "README.md", "CUSTOMIZE.md", "CHANGELOG.md", "install.py",
     "tests/check.py", "PERSONAL.example.md", "config.example.json",
 ]
+PUBLIC += ["inspector/" + name for name in ("setup.py", "observer.py", "observer.socket", "observer.service")]
 PUBLIC += ["bin/" + name for name in TOOLS]
 PUBLIC += ["systemd/" + name for name in UNITS]
 
@@ -99,6 +103,17 @@ def main():
         for path in conflicts:
             print("Check existing or missing path", path, file=sys.stderr)
         sys.exit("Stopped before making changes. Resolve conflicts manually.")
+    if not args.init_config:
+        processes = runpy.run_path(str(SOURCE / "lib/offload_processes.py"))
+        health = runpy.run_path(str(SOURCE / "lib/offload_health.py"))
+        check = health["diagnostics"](processes, HOME / ".local/state/offload-kit")
+        if check["complete"]:
+            print("Cache inspection available now via", check["mode"] + ".")
+        else:
+            print("Cache cleanup blocked.", check["reason"], "Builds can continue.")
+            print("Run offload-cache check-processes on the host before opting in.")
+        if not check["review_complete"]:
+            print("Disposable review removal blocked. The cache inspector cannot authorize it.")
     if args.media is not None:
         if not (CONFIG / "config.json").is_file():
             sys.exit("Run install.py --init-config first. Configure a real mounted NFS or SMB share. For Rust alone use --cache-only.")

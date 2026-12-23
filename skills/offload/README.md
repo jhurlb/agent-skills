@@ -31,7 +31,7 @@ python3 -IB install.py --cache-only --agents both
 python3 -IB install.py --cache-only --agents both --install
 ```
 
-[Configure your Cargo executable and workspaces](CUSTOMIZE.md). Leave the two network settings empty. Skip to [Verify the build budget](#4-verify-the-build-budget). The cache-only installer creates no `creative-*` command links. It cannot turn off an already enabled project.
+[Configure your Cargo executable and workspaces](CUSTOMIZE.md). Leave the two network settings empty. Read the installer’s visibility result. If it reports a hold, review [optional cache inspection](#optional-cache-inspection) before enabling cleanup. Skip to [Verify the build budget](#4-verify-the-build-budget). The cache-only installer creates no `creative-*` command links. It cannot turn off an already enabled project.
 
 ### Enable one media project
 
@@ -130,9 +130,9 @@ Close all readers and writers, including on other machines. The local process ch
 
 ### When cleanup stops
 
-Run `~/.local/bin/offload-cache check-processes` from a normal host shell. It prints the result and exits without editing the ledger or touching any review. Exit 0 indicates a complete local process scan at that moment. Exit 1 indicates a restricted or incomplete view. The same guard runs again before removal. Processes that exit and descriptors that close during a scan are checked separately from access denials.
+The installer checks visibility during preview and installation. Recheck from a normal host shell with `~/.local/bin/offload-cache check-processes`. It leaves the ledger and reviews untouched. Exit 0 means the cache probe passed at that moment. Exit 1 means cleanup is blocked. **Always read `review_complete` separately** before relying on review removal. Only a direct scan can satisfy the review guard. Close remote clients separately.
 
-Even on a full desktop a same-account process may refuse inspection. In that case review deletion and cache eviction pause. Builds can still run. A full budget can lead to uncached builds, and the budget cannot guarantee free disk space. Preserve the files, check disk space and retry only when the host check succeeds. Never run the cleanup tools as root or bypass a hold. Close remote clients separately.
+A protected process can deny inspection on a normal desktop. A container, a restricted process mount or a host without systemd as PID 1 can also fail the check. Keep using the build launcher. An over-budget build can run without incremental compilation. Never elevate the cleaner, change system privacy settings or exempt processes by name. For an ordinary systemd host with protected same-account processes, see [optional cache inspection](#optional-cache-inspection).
 
 New review IDs end in 16 hexadecimal digits. New registry records and markers use format 2 and bind the review to the configured share and path. Older commands reject the new IDs. The current command also understands exact legacy records with 12-digit suffixes. These have no recorded share identity, so keep the original mapping. A successful read never grants deletion permission. Unknown fields, duplicate keys, unfamiliar versions and marker mismatches block changes. If a record is reported as protected, keep its metadata intact and check the original tool version and settings.
 
@@ -168,18 +168,48 @@ Use `offload-cache pin /absolute/workspace` before long-running work. Use `offlo
 
 ## 5. Optional automatic cleanup
 
-Inspect `plan`, `list` and the private configuration first. An empty plan on day one is expected. Review another plan once caches have aged. Leave cleanup off if the assumptions above do not match your environment.
+Inspect `plan`, `list` and the private configuration first. A successful plan command can still report a hold. Check `before.process_check.complete` and `held`. For a blocked scan, review [optional cache inspection](#optional-cache-inspection) before opting in. An empty plan on day one is expected. Review another plan once caches have aged. Leave cleanup off if the assumptions above do not match your environment.
 
-**Setting `automatic_cleanup` to `true` permits irreversible removal of eligible incremental data at build admission and during a sweep.** That takes effect on the next invocation even without a timer. The next build may need to recompile. When disabled, `sweep` only previews. To add scheduled checks after opting in and installing with `--units`, run the following as your normal user.
+**Setting `automatic_cleanup` to `true` permits irreversible removal of eligible incremental data at build admission and during a sweep.** That takes effect on the next invocation even without a timer. The next build may need to recompile. When disabled, `sweep` only previews. To add scheduled checks, repeat your installer command with `--units --install` if the unit links are missing. Then run the following as your normal user.
 
 ```sh
 systemctl --user daemon-reload
-systemctl --user enable --now offload-kit-cache.timer
-systemctl --user status offload-kit-cache.timer
+systemctl --user enable --now offload-kit-cache.timer offload-kit-health.timer
+systemctl --user status offload-kit-cache.timer offload-kit-health.timer
 ```
 
 Optional for restricted agents sharing the same trusted user account, `systemctl --user enable --now offload-kit-cache-pressure.path` lets a host worker consider pending requests using the same guards. The worker runs with your user permissions. Leave it off if you do not want background admission checks. An unanswered request can run uncached. The timer runs while the user service manager is active and can catch up after a missed interval.
 
+### Monitor cleanup
+
+Run `~/.local/bin/offload-cache health` for a read-only report. Exit 1 identifies a warning. While your systemd user manager runs, the independent health timer checks every 15 minutes. It flags failed inspection, missing or overdue sweeps (75 minutes), a cache at 90% of budget, and local free space below 5 GiB or 5%, whichever is larger. The cache figure comes from the last sweep. A newly enabled schedule can show a warning until its first sweep.
+
+The monitor updates `~/.local/state/offload-kit/health.json`. It reports changes to the user journal and tries a desktop alert if `notify-send` is installed. Unchanged warnings repeat at most every six hours. Read `journalctl --user -u offload-kit-health.service` if desktop notifications are unavailable. A stopped user manager cannot send alerts. Monitoring never authorizes deletion.
+
+### Optional cache inspection
+
+Use this only when a **direct host scan** cannot inspect protected same-account processes and the administrator accepts the extra trust involved. Direct checks remain the default. A separate read-only service can answer one cache query per connection. It cannot approve a review, see remote clients or establish that every future access is safe. Keep the Cargo locks, activity leases, Git checks, pins and file validation. Use private workspaces on a single-account machine.
+
+1. Leave `automatic_cleanup` false during setup. Read the [observer](inspector/observer.py), [socket](inspector/observer.socket), [service](inspector/observer.service) and [setup program](inspector/setup.py). Pick a local parent directory below your home that contains the Git roots to inspect. Choose the narrowest suitable parent. A Git root equal to or outside that parent is ineligible.
+2. From this folder, preview as your ordinary account. Substitute your own parent directory.
+
+```sh
+/usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects"
+```
+
+3. **Administrator decision.** The separate installer uses sudo to place root-owned files and enable a persistent system socket. The short-lived service uses a separate dynamic identity with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH`. These are powerful permissions. The code limits its answers to same-account workspace activity. Kernel capabilities themselves are broader. Systemd restricts filesystem writes, networking, process tracing and memory access system calls. No capability is assigned to the Python executable, agents or cleaner. Use an administrator-reviewed copy and decline this option if that trust is inappropriate. The ordinary installer never starts this service.
+4. After approval only, install and test the socket. This requires systemd, Linux procfs, sudo, system Python and root-controlled system directories including `/usr/local/lib`.
+
+```sh
+/usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects" --install
+~/.local/bin/offload-cache check-inspector
+```
+
+5. Setup checks idle, busy and idle again using a temporary directory and a short-lived process. Repeat just that test with `/usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects" --check`. If the probe succeeds, select it for this installation with `~/.local/bin/offload-cache use-inspector`. Recheck `check-processes` and `plan`. The service checks a directory descriptor belonging to the authenticated caller against the approved scope. Each workspace is checked again while holding Cargo locks. A timeout, unexpected reply, missing socket or incomplete scan stops cleanup. The process snapshot can race with later activity. A quiet probe alone never establishes workspace eligibility.
+6. Review any older eligible caches before enabling automatic cleanup in [Optional automatic cleanup](#5-optional-automatic-cleanup). Existing caches can qualify immediately. Keep the switch off if anything is unexpected.
+
+The separate installer refuses to overwrite differing files. To retire it, turn off automatic cleanup, stop your timers and let running jobs finish. Have the administrator disable `offload-inspect-UID.socket` with `systemctl disable --now`, replacing UID with your numeric account ID. Inspect the root-owned files listed by the preview before retiring them. Preserve the private `inspector-v1.json` selection until a deliberate return to direct mode. To return, with cleanup disabled, archive that file from `~/.local/state/offload-kit/` and verify the direct scan before opting in again.
+
 ## Pause or uninstall
 
-Set `automatic_cleanup` back to `false` first. Disable the units you enabled with `systemctl --user disable --now offload-kit-cache.timer offload-kit-cache-pressure.path`. Let active builds and services finish. Stop invoking the wrapper and remove the optional instruction lines you added. Inspect the links listed in step 2 and unlink only those pointing into the installed runtime. Run `systemctl --user daemon-reload` after unlinking units. You can then retire the runtime folder. Preserve private notes, pins, registry and settings while reviews or references remain in use. No uninstall step requires touching media or build trees.
+Set `automatic_cleanup` back to `false` first. Disable the units you enabled with `systemctl --user disable --now offload-kit-cache.timer offload-kit-cache-pressure.path offload-kit-health.timer`. Let active builds and services finish. Stop invoking the wrapper and remove the optional instruction lines you added. Inspect the links listed in step 2 and unlink only those pointing into the installed runtime. Run `systemctl --user daemon-reload` after unlinking units. You can then retire the runtime folder. Preserve private notes, pins, registry and settings while reviews or references remain in use. No uninstall step requires touching media or build trees.

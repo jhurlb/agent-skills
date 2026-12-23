@@ -364,19 +364,51 @@ class ProcessHold(Hold):
     """Stop the whole cleanup pass when visibility is incomplete."""
 
 
-def open_processes():
+_health = runpy.run_path(str(Path(__file__).resolve().with_name("offload_health.py")))
+
+
+def open_processes(top=None):
     try:
+        if _health["selected"](STATE):
+            if not host_visible():
+                raise ProcessHold("Restricted process view. Run cleanup from the host.")
+            return _health["inspect"](top)
         return _processes["paths"](skip_self=True)
     except _processes["IncompleteView"] as exc:
         raise ProcessHold(str(exc)) from None
+    except (OSError, ValueError) as exc:
+        raise ProcessHold(_health["error"](exc)) from None
 
 
 def process_status():
     try:
         open_processes()
+        return {"complete": True, "mode": "inspector" if _health["selected"](STATE) else "direct"}
     except ProcessHold as exc:
         return {"complete": False, "reason": str(exc)}
-    return {"complete": True}
+    except (OSError, ValueError) as exc:
+        return {"complete": False, "reason": _health["error"](exc)}
+
+
+def diagnostic_command(args):
+    use = args == ["use-inspector"]
+    check = _health["diagnostics"](_processes, STATE, force=use or args == ["check-inspector"])
+    if use and check["complete"]:
+        os.umask(0o077)
+        with ledger():
+            store("inspector-v1.json", {"mode": "inspector-v1"})
+    print(json.dumps(check))
+    return 0 if check["complete"] else 1
+
+
+def health_command(args, enabled):
+    check = _health["diagnostics"](_processes, STATE)
+    report = _health["health"](STATE, HOME, check, enabled, LIMIT / GIB)
+    if args == ["monitor"]:
+        mkdir()
+        _health["warn"](STATE, report, store)
+    print(json.dumps(report))
+    return 0 if report["ok"] or args == ["monitor"] else 1
 
 
 def idle(w, opens):
@@ -474,7 +506,7 @@ def guarded(db, k, why, apply):
             "changed since scan",
         )
         top = git_guard(w, p)
-        idle(top, open_processes())
+        idle(top, open_processes(top))
         need(
             not reasons(db, k, r, set()) and p.resolve() == p and p.stat().st_ino == r["ino"],
             "changed or pinned",
@@ -852,11 +884,11 @@ def cargo(args):
 
 
 def main(args):
-    if args == ["check-processes"]:
-        result = process_status()
-        print(json.dumps(result))
-        return 0 if result["complete"] else 1
+    if args in (["check-processes"], ["check-inspector"], ["use-inspector"]):
+        return diagnostic_command(args)
     configure()
+    if args in (["health"], ["monitor"]):
+        return health_command(args, ENABLED)
     if args and args[0] == "cargo":
         return cargo(args[1:])
     os.umask(0o077)
@@ -869,7 +901,7 @@ def main(args):
     elif len(args) == 2 and args[0] in ("pin", "unpin"):
         pin(args[1], args[0] == "pin")
     else:
-        print("offload-cache [status | list | check-processes | plan | sweep | pin WORKSPACE | unpin WORKSPACE]")
+        print("offload-cache [status | list | check-processes | check-inspector | use-inspector | health | plan | sweep | pin WORKSPACE | unpin WORKSPACE]")
         return 0 if args == ["--help"] else 2
 
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Offload cache visibility, budget and sweep freshness
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB %h/.local/share/offload-kit/lib/offload_cache.py monitor
+WorkingDirectory=%h
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=60s

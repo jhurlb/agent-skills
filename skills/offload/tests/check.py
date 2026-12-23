@@ -255,7 +255,8 @@ class Kit(SafetyTests, unittest.TestCase):
             "--units",
         ]
         cls.installer.append("--cache-only")
-        command(*cls.installer)
+        preview = command(*cls.installer)
+        assert "Cache inspection available" in preview or "Cache cleanup blocked" in preview
         assert not cls.config.exists()
         command(*cls.installer, "--install")
         cls.cfg = json.loads(cls.config.read_text())
@@ -285,6 +286,72 @@ class Kit(SafetyTests, unittest.TestCase):
         cache.mkdir()
         review.state.mkdir(mode=0o700)
         command(cls.bin / "offload-cache", "plan")
+
+    def test_inspector_protocol_and_holds(self):
+        helper = cache._health
+        api = helper["inspect"].__globals__
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            with patch.dict(api, exchange=lambda message: b"idle"):
+                self.assertEqual(helper["inspect"](directory), set())
+                self.assertRaises(ValueError, helper["inspect"])
+            with patch.dict(api, exchange=lambda message: b"busy"):
+                self.assertEqual(helper["inspect"](directory), {str(directory)})
+            for reply in (b"", b"idle\n", b"idleextra", b"unknown", b"ready", b"outside"):
+                with patch.dict(api, exchange=lambda message: reply):
+                    self.assertRaises(ValueError, helper["inspect"], directory)
+            marker = directory / "inspector-v1.json"
+            marker.write_text('{"mode":"inspector-v1"}')
+            marker.chmod(0o600)
+            with (patch.object(cache, "STATE", directory),
+                  patch.object(cache, "host_visible", return_value=True),
+                  patch.dict(api, exchange=lambda message: (_ for _ in ()).throw(TimeoutError())),
+                  patch.dict(cache._processes, paths=lambda **kwargs: set())):
+                self.assertFalse(cache.process_status()["complete"])
+                self.assertRaises(cache.ProcessHold, cache.open_processes, directory)
+                marker.write_text('{"mode":"unexpected"}')
+                self.assertRaises(cache.ProcessHold, cache.open_processes, directory)
+
+    def test_watchdog_freshness_budget_and_alerts(self):
+        helper = cache._health
+        with tempfile.TemporaryDirectory() as root:
+            d = Path(root)
+            def health(ok=True):
+                return helper["health"](d, d, {"complete": ok}, True, 100)
+            self.assertIn("no completed sweep", health()["issues"])
+            f = d / "last-sweep.json"
+            f.write_text(json.dumps(dict(applied=True, held={}, after=dict(
+                process_check={"complete": True}, estimated_gib=91))))
+            os.utime(f, (time.time() - 6000,) * 2)
+            report = health(False)
+            for item in ("inspection blocked", "sweep overdue", "cache near budget"):
+                self.assertIn(item, report["issues"])
+            def save(name, data):
+                (d / name).write_text(json.dumps(data))
+            with patch("subprocess.run") as notify, patch("os.access", return_value=True):
+                helper["warn"](d, report, save)
+                helper["warn"](d, report, save)
+                self.assertEqual(notify.call_count, 1)
+                helper["warn"](d, {"issues": []}, save)
+                self.assertEqual(notify.call_count, 2)
+            self.assertFalse((d / "ledger.json").exists())
+
+    def test_inspector_is_opt_in_and_separate_from_reviews(self):
+        helper = cache._health
+        with tempfile.TemporaryDirectory() as root:
+            fake = dict(cache._processes)
+            def denied(**kwargs):
+                raise fake["IncompleteView"]("denied")
+            fake.update(paths=denied, host_visible=lambda: True)
+            state = Path(root)
+            with patch.dict(helper["diagnostics"].__globals__, inspect=lambda: set()):
+                self.assertFalse(helper["diagnostics"](fake, state)["complete"])
+                check = helper["diagnostics"](fake, state, force=True)
+                self.assertTrue(check["complete"])
+                self.assertFalse(check["review_complete"])
+                self.assertFalse(helper["selected"](state))
+                fake.update(host_visible=lambda: False)
+                self.assertFalse(helper["diagnostics"](fake, state, force=True)["complete"])
 
     def test_install_is_private_and_idempotent(self):
         before = self.config.read_bytes()

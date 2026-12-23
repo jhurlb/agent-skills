@@ -1,5 +1,11 @@
 # Offload changes
 
+## 1.1.0
+
+- Preview and installation check current process visibility. Cache and review results are separate.
+- Added an optional, administrator-installed cache inspector. Each candidate still needs all existing checks. A failed service call blocks cleanup.
+- Added read-only health reports and an optional independent user timer for alerts. New installations still leave automatic deletion disabled.
+
 ## 1.0.0
 
 - Initial public kit for Linux. Media activation is separate from the local Rust cache budget. A verified write and readback are required for each media project.
