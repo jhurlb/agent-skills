@@ -1,0 +1,13 @@
+[Unit]
+Description=Collect local project metadata and verify the private archive
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB %h/.local/share/production-ledger/scripts/ledger.py run
+WorkingDirectory=%h
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+Nice=12
+IOSchedulingClass=idle
+TimeoutStartSec=30min

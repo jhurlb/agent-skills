@@ -1,0 +1,3 @@
+interface:
+  display_name: "Production Ledger"
+  short_description: "Record project milestones and audit AI usage offline"

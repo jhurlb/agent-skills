@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "projects": {"Example": ["~/Projects/example"]},
+  "assignments": {},
+  "markers": {},
+  "exclude_models": ["codex-auto-review"],
+  "offload": false,
+  "rates": {},
+  "archive": null
+}

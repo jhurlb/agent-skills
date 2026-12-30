@@ -1,11 +1,12 @@
 # Agent Skills
 
-Two independent skills for people working with AI agents across projects. Each folder contains its own instructions, tools, tests and change history. Pick the one you need.
+Three independent skills for people working with AI agents across projects. Each folder contains its own instructions, tools, tests and change history. Pick the one you need.
 
 | Skill | What it helps you do | Before you install |
 |---|---|---|
 | [Offload](skills/offload/README.md) | Route new creative work to a verified network share or give local Rust builds one cache budget. | Linux. Without a NAS or other writable NFS or SMB share, choose cache-only mode for Rust. If neither applies, skip it. |
 | [Article Editor](skills/article-editor/README.md) | Check a study’s evidence, sharpen the writing, choose helpful visuals and catch private details before publication. | Use the instructions directly. Optional offline checks use Python. No storage setup required. |
+| [Production Ledger](skills/production-ledger/README.md) | Reconstruct Codex and Claude Code usage, record milestones and export project reports without invoking an AI model. | Linux and Python. Start locally. Review access to session records and verify a private share before enabling archive sync. |
 
 ## Start with one folder
 

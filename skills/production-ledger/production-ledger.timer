@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync Production Ledger when the user manager is running
+
+[Timer]
+OnStartupSec=3min
+OnUnitInactiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
