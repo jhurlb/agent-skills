@@ -1,5 +1,11 @@
 # Offload changes
 
+## 1.2.1
+
+- Retry only explicit uncertainty from the optional cache inspector. A workspace must pass the safety checks and return a fresh idle result. Reviews and deletion commands receive no retries.
+- Report blocked and partial sweeps separately from a failed final observation. Health reads previous sweep reports without rewriting them.
+- This client update keeps the existing inspector, settings, pins, timers and review records. No administrator change is required.
+
 ## 1.2.0
 
 - Added optional inspection of one-time NAS review folders through the same read-only service, with a separate administrator scope and user selection.

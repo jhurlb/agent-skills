@@ -18,7 +18,12 @@ Read the [agent instructions](SKILL.md), [installer](install.py), [network check
 
 Use an ordinary account on Linux with a local, non-symlinked home, `/proc` and Python 3.11 or later at `/usr/bin/python3` with SQLite. Rust cache management needs a Rust toolchain and standard workspace-local Cargo targets. Both cache eviction and manual removal of a disposable review require systemd as PID 1 and visibility into processes under your account. Cache cleanup also needs Git at `/usr/bin/git`. Use only the features your environment supports.
 
-From this directory, run `python3 -IB tests/check.py`. The tests use a temporary home and simulated share. An optional `--cargo /absolute/path/to/cargo` argument exercises compilation, eviction and rebuilding in a disposable Rust project using the installed toolchain.
+Run both suites from this directory. The first uses a temporary home and a simulated share. Add `--cargo /absolute/path/to/cargo` to the first command for an offline build, eviction and rebuild. The second uses disposable Git projects and scripted inspector replies to check retries, process holds and reporting.
+
+```sh
+python3 -IB tests/check.py
+python3 -IB tests/test_inspection.py
+```
 
 ## 2. Choose your setup
 
@@ -216,9 +221,18 @@ Optional for restricted agents sharing the same trusted user account, `systemctl
 
 ### Monitor cleanup
 
-Run `~/.local/bin/offload-cache health` for a read-only report. Exit 1 identifies a warning. While your systemd user manager runs, the independent health timer checks every 15 minutes. It flags failed inspection, missing or overdue sweeps (75 minutes), a cache at 90% of budget, and local free space below 5 GiB or 5%, whichever is larger. The cache figure comes from the last sweep. A newly enabled schedule can show a warning until its first sweep.
+Run `~/.local/bin/offload-cache health` for a read-only report. Exit 1 means `issues` needs attention. With automatic cleanup enabled, the independent health timer checks every 15 minutes while the user manager runs. It flags a failed current cache check, a blocked or partial sweep, a missing or overdue sweep (75 minutes), a cache at 90% of budget, and local free space below 5 GiB or 5%, whichever is larger. The cache estimate comes from the last sweep.
 
-The monitor updates `~/.local/state/offload-kit/health.json`. It reports changes to the user journal and tries a desktop alert if `notify-send` is installed. Unchanged warnings repeat at most every six hours. Read `journalctl --user -u offload-kit-health.service` if desktop notifications are unavailable. A stopped user manager cannot send alerts. Monitoring never authorizes deletion.
+| Report | Meaning | What to do |
+| --- | --- | --- |
+| `cache_check.complete` is false | Current cache inspection failed. | Check process visibility on the host. Keep held files in place. |
+| `last_sweep.cleanup` is `blocked` or `partial` | The sweep stopped at `blocked_at`. A partial sweep removed some eligible caches before it stopped. | Check the preflight or workspace failure in `last-sweep.json` in the private state directory. |
+| `last_sweep.cleanup` is `completed` | The sweep ran to completion. Individual protected or busy caches may remain. | Read the `held` and `removed` counts. Zero removals can be normal. |
+| `last_sweep.final_check` is `incomplete` | The last observation failed after the cleanup decisions. | Check current visibility. This warning alone keeps exit 0. Never repeat a deletion to clear it. |
+
+Only an explicit `unknown` from the authenticated cache inspector allows a retry. The client waits 100 ms, then 250 ms if needed. Retry replies must arrive within one second of starting the original query. The first attempt keeps its existing socket timeout. Each workspace retry checks the directory, Git state and cache again under the Cargo locks and asks for a fresh idle result. Unresolved uncertainty stops the pass. Busy workspaces stay protected. Socket errors, timeouts, unexpected replies, direct scans, review checks and deletions are never retried. `last_sweep.retries` counts extra queries by stage.
+
+The monitor updates `~/.local/state/offload-kit/health.json`. It logs advisory `warnings` to the user journal and tries a desktop alert for changed `issues` or recovery if `notify-send` is installed. Unchanged issues trigger a reminder at most every six hours. Read `journalctl --user -u offload-kit-health.service` if desktop notifications are unavailable. Monitoring never authorizes deletion.
 
 ### Optional cache inspection
 

@@ -367,12 +367,15 @@ class ProcessHold(Hold):
 _health = runpy.run_path(str(Path(__file__).resolve().with_name("offload_health.py")))
 
 
-def open_processes(top=None):
+def open_processes(top=None, *, trace=None, recheck=None):
     try:
         if _health["selected"](STATE):
             if not host_visible():
                 raise ProcessHold("Restricted process view. Run cleanup from the host.")
-            return _health["inspect"](top)
+            result = _health["inspect"](top, trace=trace, recheck=recheck)
+            if not host_visible() or not _health["selected"](STATE):
+                raise ProcessHold("Inspector selection or host visibility changed.")
+            return result
         return _processes["paths"](skip_self=True)
     except _processes["IncompleteView"] as exc:
         raise ProcessHold(str(exc)) from None
@@ -381,13 +384,15 @@ def open_processes(top=None):
 
 
 def process_status():
+    status = {"complete": False, "retries": 0}
     try:
-        open_processes()
-        return {"complete": True, "mode": "inspector" if _health["selected"](STATE) else "direct"}
+        open_processes(trace=status)
+        status.update(complete=True, mode="inspector" if _health["selected"](STATE) else "direct")
     except ProcessHold as exc:
-        return {"complete": False, "reason": str(exc)}
+        status["reason"] = str(exc)
     except (OSError, ValueError) as exc:
-        return {"complete": False, "reason": _health["error"](exc)}
+        status["reason"] = _health["error"](exc)
+    return status
 
 
 def diagnostic_command(args):
@@ -449,7 +454,7 @@ def erase(fd, entries, chain=()):
             os.unlink(name, dir_fd=fd)
 
 
-def guarded(db, k, why, apply):
+def guarded(db, k, why, apply, *, inspection=None):
     r = db["entries"][k]
     p = Path(k)
     w = Path(r["workspace"])
@@ -484,6 +489,7 @@ def guarded(db, k, why, apply):
         extra = [".cargo-build-lock", ".cargo-artifact-lock"]
         if set(os.listdir(prof)).intersection(extra):
             locks.extend(extra)
+        locked = {}
         for name in locks:
             f = os.open(name, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=prof)
             stack.callback(os.close, f)
@@ -498,6 +504,7 @@ def guarded(db, k, why, apply):
             )
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked[name] = f
         inc = child(prof, "incremental")
         stack.callback(os.close, inc)
         current, items = walk(inc, True)
@@ -506,7 +513,22 @@ def guarded(db, k, why, apply):
             "changed since scan",
         )
         top = git_guard(w, p)
-        idle(top, open_processes(top))
+        trace = inspection if inspection is not None else {"retries": 0}
+
+        def recheck():
+            # Keep all locks through backoff. Do slow work before the new idle probe.
+            try:
+                need(git_guard(w, p) == top, "checkout changed during inspection")
+                need(walk(inc, True) == (current, items), "cache changed during inspection")
+            except (Hold, subprocess.TimeoutExpired) as exc:
+                raise ProcessHold(str(exc)) from None
+
+        idle(top, open_processes(top, trace=trace, recheck=recheck))
+        need(not (set(os.listdir(prof)).intersection(extra) - set(locked)), "Cargo locks changed")
+        for name, descriptor in locked.items():
+            entry = os.stat(name, dir_fd=prof, follow_symlinks=False)
+            need(os.path.samestat(os.fstat(descriptor), entry) and entry.st_nlink == 1
+                 and entry.st_size == 0 and entry.st_uid == UID, "Cargo lock changed")
         need(
             not reasons(db, k, r, set()) and p.resolve() == p and p.stat().st_ino == r["ino"],
             "changed or pinned",
@@ -532,7 +554,9 @@ def guarded(db, k, why, apply):
             )
 
 
-def trim(db, ask=None, skip=(), apply=False):
+def trim(db, ask=None, skip=(), apply=False, *, inspection=None):
+    if inspection is None:
+        inspection = {"blocked_at": None, "retries": 0}
     # The worker holds the shared budget lock through rechecks and eviction.
     removed = []
     held = {}
@@ -545,11 +569,13 @@ def trim(db, ask=None, skip=(), apply=False):
             if why == "adaptive" and usage(db, ask) <= LIMIT:
                 break
         if not host_visible():
+            inspection["blocked_at"] = "workspace"
             held[k] = "restricted process view"
             break
         try:
-            guarded(db, k, why, apply)
+            guarded(db, k, why, apply, inspection=inspection)
         except ProcessHold as exc:
+            inspection["blocked_at"] = "workspace"
             held[k] = str(exc)
             print("Offload cleanup paused.", str(exc), file=sys.stderr)
             break
@@ -613,28 +639,37 @@ def sweep(apply):
         affected = db if apply else copy.deepcopy(db)
         # A failed preflight blocks the entire pass. Recheck every candidate
         # immediately before removal even when the first scan succeeded.
+        inspection = {"blocked_at": None, "retries": 0}
         if before["process_check"]["complete"]:
-            gone, held = trim(affected, apply=apply)
+            gone, held = trim(affected, apply=apply, inspection=inspection)
         else:
+            inspection["blocked_at"] = "preflight"
             gone = []
             held = {k: before["process_check"]["reason"] for k, _ in choose(affected)}
+        if apply and gone:
+            subprocess.run(["/usr/bin/sync", "-f", HOME], check=False, timeout=60)
+        # This last observation is diagnostic only. Never replay a cleanup.
         report = {
             "applied": apply,
             "before": before,
             "after": summarize(affected),
+            "blocked_at": inspection["blocked_at"],
+            "workspace_retries": inspection["retries"],
             "removed": gone if apply else [],
             "would_remove": [] if apply else gone,
             "held": held,
         }
+        final = report["after"]["process_check"]
+        if not final["complete"]:
+            final["reason"] = final["reason"].removesuffix(" Cleanup stopped.")
         if apply:
             if gone:
-                subprocess.run(["/usr/bin/sync", "-f", HOME], check=False, timeout=60)
-                report["after"] = summarize(affected)
                 report["net_free_change_gib"] = round(
                     report["after"]["free_gib"] - before["free_gib"], 3
                 )
             store("last-sweep.json", report)
-            event("sweep", removed=len(gone), skipped=len(held), **report["after"])
+            event("sweep", removed=len(gone), skipped=len(held),
+                  outcome=_health["sweep_outcome"](report), **report["after"])
             log = STATE / "events.jsonl"
             if log.stat().st_size > 4 * 1024 * 1024:
                 os.replace(log, STATE / "events.previous.jsonl")

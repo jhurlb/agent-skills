@@ -398,7 +398,7 @@ class Kit(SafetyTests, unittest.TestCase):
             with patch.dict(api, exchange=lambda message: b"busy"):
                 self.assertEqual(helper["inspect"](directory), {str(directory)})
             for reply in (b"", b"idle\n", b"idleextra", b"unknown", b"ready", b"outside"):
-                with patch.dict(api, exchange=lambda message: reply):
+                with patch.dict(api, exchange=lambda message, **kwargs: reply):
                     self.assertRaises(ValueError, helper["inspect"], directory)
             marker = directory / "inspector-v1.json"
             marker.write_text('{"mode":"inspector-v1"}')
@@ -420,10 +420,12 @@ class Kit(SafetyTests, unittest.TestCase):
                 return helper["health"](d, d, {"complete": ok}, True, 100)
             self.assertIn("no completed sweep", health()["issues"])
             f = d / "last-sweep.json"
-            f.write_text(json.dumps(dict(applied=True, held={}, after=dict(
+            f.write_text(json.dumps(dict(applied=True, held={}, removed=[],
+                before=dict(process_check={"complete": True}), after=dict(
                 process_check={"complete": True}, estimated_gib=91))))
             os.utime(f, (time.time() - 6000,) * 2)
             report = health(False)
+            self.assertNotIn("unreadable sweep report", report["issues"])
             for item in ("inspection blocked", "sweep overdue", "cache near budget"):
                 self.assertIn(item, report["issues"])
             def save(name, data):
@@ -444,7 +446,7 @@ class Kit(SafetyTests, unittest.TestCase):
                 raise fake["IncompleteView"]("denied")
             fake.update(paths=denied, host_visible=lambda: True)
             state = Path(root)
-            with patch.dict(helper["diagnostics"].__globals__, inspect=lambda: set()):
+            with patch.dict(helper["diagnostics"].__globals__, inspect=lambda **kwargs: set()):
                 self.assertFalse(helper["diagnostics"](fake, state)["complete"])
                 check = helper["diagnostics"](fake, state, force=True)
                 self.assertTrue(check["complete"])

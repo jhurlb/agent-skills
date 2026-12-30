@@ -29,7 +29,7 @@ def selected(state):
     return True
 
 
-def exchange(message):
+def exchange(message, *, deadline=None):
     uid = os.getuid()
     path = Path(f"/run/offload-inspect-{uid}.sock")
     entry = path.lstat()
@@ -37,15 +37,23 @@ def exchange(message):
             or entry.st_uid != uid or stat.S_IMODE(entry.st_mode) != 0o600):
         raise Unavailable("Untrusted inspection socket. Cleanup stopped.")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(7)
+        def limit():
+            remaining = 7 if deadline is None else deadline - time.monotonic()
+            if remaining <= 0:
+                raise Unavailable("Inspector retry window elapsed.")
+            client.settimeout(remaining)
+
+        limit()
         client.connect(str(path))
         pid, user, _ = struct.unpack("3i", client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         if pid != 1 or user != 0:
             raise Unavailable("Unexpected inspection peer. Cleanup stopped.")
+        limit()
         client.sendall(message)
         client.shutdown(socket.SHUT_WR)
         reply = b""
         while len(reply) <= 8:
+            limit()
             part = client.recv(9 - len(reply))
             if not part:
                 break
@@ -53,9 +61,46 @@ def exchange(message):
         return reply
 
 
-def inspect(top=None):
+# Retry only the service's explicit uncertainty signal. Every attempt opens a
+# new authenticated connection. No mutation, review or direct scan uses this loop.
+RETRY_DELAYS = (0.10, 0.25)
+
+
+def cache_reply(message, trace=None, verify=None, recheck=None):
+    deadline = time.monotonic() + 1.0
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        if attempt:
+            delay = RETRY_DELAYS[attempt - 1]
+            if time.monotonic() + delay > deadline:
+                break
+            time.sleep(delay)
+            if time.monotonic() >= deadline:
+                break
+            if verify is not None:
+                verify()
+            if recheck is not None:
+                recheck()
+            if verify is not None:
+                verify()
+            if time.monotonic() >= deadline:
+                break
+            if trace is not None:
+                trace["retries"] += 1
+            reply = exchange(message, deadline=deadline)
+            if time.monotonic() >= deadline:
+                break
+        else:
+            reply = exchange(message)
+        if verify is not None:
+            verify()
+        if reply != b"unknown":
+            return reply
+    raise Unavailable("Incomplete inspector result.")
+
+
+def inspect(top=None, *, trace=None, recheck=None):
     if top is None:
-        if exchange(b"probe-v1") == b"ready":
+        if cache_reply(b"probe-v1", trace) == b"ready":
             return set()
     else:
         with contextlib.ExitStack() as stack:
@@ -63,18 +108,22 @@ def inspect(top=None):
             stack.callback(os.close, fd)
             path = os.fsencode(top)
             link = os.fsencode(f"/proc/self/fd/{fd}")
-            if os.readlink(link) != path:
-                raise Unavailable("Workspace identity changed. Cleanup stopped.")
-            reply = exchange(b"workspace-v1\0" + str(fd).encode() + b"\0" + path)
-            if os.readlink(link) != path or not os.path.samestat(os.fstat(fd), os.lstat(top)):
-                raise Unavailable("Workspace identity changed. Cleanup stopped.")
+
+            def verify():
+                if (os.readlink(link) != path
+                        or not os.path.samestat(os.fstat(fd), os.lstat(top))):
+                    raise Unavailable("Workspace identity changed. Cleanup stopped.")
+
+            verify()
+            reply = cache_reply(b"workspace-v1\0" + str(fd).encode() + b"\0" + path,
+                                trace, verify, recheck)
             if reply == b"idle":
                 return set()
             if reply == b"busy":
                 return {str(top)}
             if reply == b"outside":
                 raise Unavailable("Workspace outside inspector scope. Cleanup stopped.")
-    raise Unavailable("Incomplete inspector result. Cleanup stopped.")
+    raise Unavailable("Unexpected cache inspector reply.")
 
 
 def review_selection(state):
@@ -133,7 +182,10 @@ def diagnostics(processes, state, force=False):
             result.update(complete=False, mode="inspector")
             if not processes["host_visible"]():
                 raise Unavailable("Restricted process view. Run cleanup from the host.")
-            inspect()
+            result["retries"] = 0
+            inspect(trace=result)
+            if not processes["host_visible"]() or (not force and not selected(state)):
+                raise Unavailable("Inspector selection or host visibility changed.")
             result.update(complete=True)
             result.pop("reason", None)
     except (OSError, ValueError) as exc:
@@ -158,10 +210,48 @@ def error(exc):
     return f"Inspector unavailable ({type(exc).__name__}). Cleanup stopped."
 
 
+def sweep_outcome(report):
+    """Separate decisions made under lock from the final diagnostic snapshot."""
+    before = report["before"]["process_check"]
+    after = report["after"]["process_check"]
+    held = report["held"]
+    removed = report["removed"]
+    if (type(report["applied"]) is not bool or not isinstance(held, dict)
+            or not isinstance(removed, list) or type(before["complete"]) is not bool
+            or type(after["complete"]) is not bool):
+        raise ValueError("Malformed sweep report")
+    stage = report.get("blocked_at")
+    if stage not in (None, "preflight", "workspace"):
+        raise ValueError("Unknown sweep stage")
+    if not before["complete"]:
+        stage = "preflight"
+    elif "blocked_at" not in report:
+        # Older reports saved only the individual hold reasons. Ordinary open
+        # processes, pins and Git holds do not indicate a lost process view.
+        if any(any(word in str(reason).lower() for word in (
+            "inspector", "inspection", "process view", "incomplete process",
+            "workspace identity changed"
+        )) for reason in held.values()):
+            stage = "workspace"
+    if not report["applied"]:
+        cleanup = "preview"
+    elif stage is None:
+        cleanup = "completed"
+    else:
+        cleanup = "partial" if removed else "blocked"
+    return dict(cleanup=cleanup, blocked_at=stage, removed=len(removed), held=len(held),
+                final_check="complete" if after["complete"] else "incomplete",
+                retries=dict(preflight=before.get("retries", 0),
+                             workspace=report.get("workspace_retries", 0),
+                             final=after.get("retries", 0)))
+
+
 def health(state, home, check, enabled, limit):
     """Never rewrite the ledger. A past success cannot authorize an eviction."""
     now = time.time()
     issues = []
+    warnings = []
+    outcome = None
     last = state / "last-sweep.json"
     age = estimate = None
     if not check["complete"]:
@@ -169,16 +259,18 @@ def health(state, home, check, enabled, limit):
     try:
         age = int(now - last.stat().st_mtime)
         report = json.loads(last.read_bytes())
-        if report.get("applied") is not True or not report["after"]["process_check"]["complete"]:
-            issues.append("last sweep blocked")
-        if any("inspector" in str(reason).lower() or "process view" in str(reason).lower()
-               for reason in report["held"].values()):
-            issues.append("inspection hold in last sweep")
         estimate = float(report["after"]["estimated_gib"])
         if estimate >= 0.9 * limit:
             issues.append("cache near budget")
         if enabled and not 0 <= age <= 75 * 60:
             issues.append("sweep overdue")
+        outcome = sweep_outcome(report)
+        if outcome["cleanup"] in ("blocked", "partial"):
+            issues.append("last sweep " + outcome["cleanup"] + " at " + outcome["blocked_at"])
+        elif outcome["cleanup"] == "preview" and enabled:
+            issues.append("no completed sweep")
+        if outcome["final_check"] == "incomplete":
+            warnings.append("last sweep final inspection incomplete")
     except FileNotFoundError:
         if enabled:
             issues.append("no completed sweep")
@@ -187,7 +279,8 @@ def health(state, home, check, enabled, limit):
     free = shutil.disk_usage(home)
     if free.free < max(5 * (1 << 30), free.total * 0.05):
         issues.append("low local disk space")
-    return dict(ok=not issues, issues=issues, cache_check=check, automatic_cleanup=enabled,
+    return dict(ok=not issues, issues=issues, warnings=warnings, last_sweep=outcome,
+                cache_check=check, automatic_cleanup=enabled,
                 last_sweep_seconds_ago=age, last_estimated_gib=estimate, budget_gib=limit,
                 free_gib=round(free.free / (1 << 30), 2))
 
@@ -203,6 +296,8 @@ def warn(state, report, store):
         last, old = 0, []
     issues = report["issues"]
     changed = issues != old
+    if report.get("warnings"):
+        print("Offload:", ", ".join(report["warnings"]), file=sys.stderr)
     if changed or (issues and not 0 <= now - last < 6 * 3600):
         message = ", ".join(issues) if issues else "Cache checks recovered"
         print("Offload:", message, file=sys.stderr)
