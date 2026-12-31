@@ -1,5 +1,10 @@
 # Changes
 
+## 1.1.1
+
+- Reject conflicting session ownership on restore, bound archive reads and group recovery checks by project.
+- Add explicit opt-in for the public Offload kit's local evidence. Stream build events and keep the existing boolean configuration scoped to its original sources.
+
 ## 1.1.0
 
 - Added an optional, bundled reader for Project Registry schema 1. Resolve project aliases for reports and milestones. Preserve archive keys and existing assignments. Exclude missing, retired or replaced roots from new path matches. Use the registered physical label for Offload evidence.

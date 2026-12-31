@@ -75,3 +75,9 @@ If you use Project Registry, run `~/.local/bin/project-registry inspect NAME` an
 Use the stable key for settings, assignments and recovery. The optional registry maps display names and old titles to that same key for reports, exports and milestones. Its aliases can provide hints. A hint alone never assigns a session. Review newly included checkouts before applying a change. Missing or replaced folders are excluded from new path matches. Archived records keep their original keys. Set `"project_registry_required": true` in private settings if the ledger should refuse to run without the registry.
 
 This skill works independently without registry settings. With a registry, keep `~/.config/project-registry/projects.json` and its activation marker private. If a previously enabled registry is missing or invalid, restore the approved settings before retrying. Install the separate Project Registry skill only to manage those settings.
+
+## Optional Offload sources
+
+Leave `offload` false to disable this adapter. Set `"offload": "offload-kit"` only to opt into the public kit's local build events and indexed media. This reads its private settings, reuse database and event logs. Match the configured server, folder and project label. Cache-only installations can collect build events without a media mount. No files are copied to the ledger. Only published reuse records and logged builds can be observed.
+
+The legacy boolean `true` still selects the original workstation layout, with its transfer inventory, reuse database and build logs. It never combines the two layouts. A restore rejects conflicting project or session metadata for any repeated session, even inside one batch. Preserve the source archive and investigate a conflict before retrying.

@@ -55,14 +55,18 @@ def mounted(settings,create=False):
         verify(fd,mount,settings["source"])
         with directory(fd,settings["folder"],create,settings.get("owner_uid",os.getuid())) as base:
             if settings.get("baseline"):
+                by_project={}
                 for path in settings["baseline"]:
                     project,name=path.split("/")
                     if not BATCH.fullmatch(name):
                         raise ValueError("Invalid recovery baseline")
+                    by_project.setdefault(project,[]).append(name)
+                for project,names in by_project.items():
                     with directory(base,project) as child:
-                        a=os.stat(name,dir_fd=child,follow_symlinks=False)
-                        if not stat.S_ISREG(a.st_mode) or not a.st_size:
-                            raise ValueError("Recovery baseline incomplete")
+                        for name in names:
+                            a=os.stat(name,dir_fd=child,follow_symlinks=False)
+                            if not stat.S_ISREG(a.st_mode) or not a.st_size:
+                                raise ValueError("Recovery baseline incomplete")
             yield base
     finally:
         os.close(fd)
@@ -73,7 +77,9 @@ def read(fd,name):
         st=os.fstat(f)
         if not stat.S_ISREG(st.st_mode) or st.st_size>32*1024**2 or st.st_mode & 0o077 or st.st_uid!=os.fstat(fd).st_uid:
             raise ValueError("Unsafe archive file")
-        data=src.read()
+        data=src.read(32*1024**2+1)
+        if len(data)!=st.st_size:
+            raise ValueError("Archive changed while reading")
     if hashlib.sha256(data).hexdigest()!=name.split('.')[0]:
         raise ValueError("Corrupt archive file")
     return data
@@ -139,18 +145,22 @@ def restore(db,base):
                 lines=raw.splitlines()
                 if json.loads(lines[0])!=dict(VERSION,project=p):
                     raise ValueError("Wrong format or project")
-                known=set()
+                known={}
                 for line in lines[1:]:
                     agent,parent,role,root,*row=json.loads(line)
                     if len(row)!=len(FIELDS) or not HEX.fullmatch(row[0]) or not HEX.fullmatch(row[1]):
                         raise ValueError("Invalid archived event")
                     sid=row[1]
+                    expected=(agent,parent,role,root,p)
                     if sid not in known:
-                        session(db,sid,agent,parent,role,root)
-                        if db.execute("SELECT project FROM sessions WHERE sid=?",(sid,)).fetchone()[0] not in ("",root,p):
-                            raise ValueError("Conflicting project")
-                        db.execute("UPDATE sessions SET project=? WHERE sid=?",(p,sid))
-                        known.add(sid)
+                        stored=db.execute("SELECT agent,parent,role,root,project FROM sessions WHERE sid=?",
+                                          (sid,)).fetchone()
+                        if stored is None:
+                            db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?)",(sid,*expected))
+                            stored=expected
+                        known[sid]=stored
+                    if known[sid]!=expected:
+                        raise ValueError("Conflicting session metadata or project")
                     stamp(row[2])
                     event(db,*row[:7],row[7:14],row[14])
                     if tuple(row)!=db.execute("SELECT * FROM events WHERE id=?",(row[0],)).fetchone():

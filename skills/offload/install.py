@@ -28,7 +28,7 @@ PUBLIC = [
 ]
 PUBLIC += [
     "SKILL.md", "README.md", "CUSTOMIZE.md", "CHANGELOG.md", "install.py",
-    "tests/check.py", "tests/test_inspection.py", "PERSONAL.example.md", "config.example.json",
+    "tests/check.py", "tests/test_inspection.py", "tests/test_observer.py", "PERSONAL.example.md", "config.example.json",
 ]
 PUBLIC += ["inspector/" + name for name in ("setup.py", "observer.py", "observer.socket", "observer.service")]
 PUBLIC += ["bin/" + name for name in TOOLS]

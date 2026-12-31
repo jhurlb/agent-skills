@@ -28,31 +28,52 @@ def status(proc):
 def visible():
     if Path("/proc/1/comm").read_bytes().strip() != b"systemd":
         return False
-    lines = [s.split() for s in Path("/proc/self/mountinfo").read_bytes().splitlines()
-             if s.split()[4] == b"/proc"]
-    if len(lines) != 1 or lines[0][-3] != b"proc":
+    mount = None
+    with open("/proc/self/mountinfo", "rb") as table:
+        for line in table:
+            fields = line.split()
+            if fields[4] == b"/proc":
+                if mount is not None:
+                    return False
+                mount = fields
+    if mount is None or mount[-3] != b"proc":
         return False
-    opts = lines[0][5].split(b",") + lines[0][-1].split(b",")
+    opts = mount[5].split(b",") + mount[-1].split(b",")
     return all(not s.startswith(b"hidepid=") or s in (b"hidepid=0", b"hidepid=off")
                for s in opts)
 
 
 def process_busy(proc, top, exclude=None):
-    directory = proc / "fd"
-    for link in (proc / "cwd", proc / "exe", *directory.iterdir()):
-        if link == exclude:
-            continue
-        try:
-            name = os.readlink(os.fsencode(link))
-        except (FileNotFoundError, ProcessLookupError):
-            if link.parent == directory:
-                try:
-                    link.lstat()
-                except (FileNotFoundError, ProcessLookupError):
-                    continue
-            raise
-        if top and (name == top or name.startswith(top + b"/") or name == top + b" (deleted)"):
+    # A filesystem daemon may have hundreds of thousands of open handles.
+    # Stream every entry, including on a readiness probe. A failed read is
+    # uncertainty unless we can confirm the descriptor has gone away.
+    prefix = top + b"/" if top else None
+    deleted = top + b" (deleted)" if top else None
+    for link in (proc / "cwd", proc / "exe"):
+        name = os.readlink(os.fsencode(link))
+        if top and (name == top or name == deleted or name.startswith(prefix)):
             return True
+    directory = proc / "fd"
+    skip = exclude.name if exclude is not None and exclude.parent == directory else None
+    fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if entry.name == skip:
+                    continue
+                key = os.fsencode(entry.name)
+                try:
+                    name = os.readlink(key, dir_fd=fd)
+                except (FileNotFoundError, ProcessLookupError):
+                    try:
+                        os.stat(key, dir_fd=fd, follow_symlinks=False)
+                    except (FileNotFoundError, ProcessLookupError):
+                        continue
+                    raise
+                if top and (name == top or name == deleted or name.startswith(prefix)):
+                    return True
+    finally:
+        os.close(fd)
     return False
 
 
@@ -61,33 +82,35 @@ def scan(uid, pid, top, review_fd=None):
     if not visible():
         return b"unknown"
     peer = False
-    for proc in Path("/proc").iterdir():
-        if not proc.name.isdecimal():
-            continue
-        try:
-            ids, dead = status(proc)
-            if int(proc.name) == pid:
-                peer = not dead and ids == (uid,) * 4
-                if not peer:
-                    return b"unknown"
-                if review_fd is None:
-                    continue
-            if uid not in ids or dead:
+    with os.scandir("/proc") as processes:
+        for entry in processes:
+            if not entry.name.isdecimal():
                 continue
-            if process_busy(proc, top, review_fd):
-                return b"busy"
-            if status(proc)[0] != ids:
-                return b"unknown"
-        except (FileNotFoundError, ProcessLookupError):
+            proc = Path(entry.path)
             try:
-                if not status(proc)[1]:
+                ids, dead = status(proc)
+                if int(proc.name) == pid:
+                    peer = not dead and ids == (uid,) * 4
+                    if not peer:
+                        return b"unknown"
+                    if review_fd is None:
+                        continue
+                if uid not in ids or dead:
+                    continue
+                if process_busy(proc, top, review_fd):
+                    return b"busy"
+                if status(proc)[0] != ids:
                     return b"unknown"
             except (FileNotFoundError, ProcessLookupError):
                 try:
-                    proc.stat()
+                    if not status(proc)[1]:
+                        return b"unknown"
                 except (FileNotFoundError, ProcessLookupError):
-                    continue
-                return b"unknown"
+                    try:
+                        proc.stat()
+                    except (FileNotFoundError, ProcessLookupError):
+                        continue
+                    return b"unknown"
     return b"idle" if peer else b"unknown"
 
 
@@ -147,9 +170,8 @@ def answer(uid, scope, conn):
         return b"outside"
     # Only an open directory in the calling process, never an arbitrary PID.
     descriptor = Path("/proc") / str(pid) / "fd" / str(int(number))
-    flags = next(int(line.split()[1], 8) for line in
-                 (descriptor.parent.parent / "fdinfo" / descriptor.name).read_bytes().splitlines()
-                 if line.startswith(b"flags:"))
+    with (descriptor.parent.parent / "fdinfo" / descriptor.name).open("rb") as info:
+        flags = next(int(line.split()[1], 8) for line in info if line.startswith(b"flags:"))
     required = os.O_DIRECTORY | (os.O_NOFOLLOW if review else os.O_PATH)
     if review and flags & (os.O_ACCMODE | os.O_PATH):
         return b"unknown"

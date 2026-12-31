@@ -209,7 +209,7 @@ def main():
                 with db:
                     skipped=list(extras.commits(db,reg))
                     if cfg.get('offload'):
-                        extras.offload(db,reg,cfg["archive"])
+                        extras.offload(db,reg,cfg.get("archive"),cfg["offload"])
                     db.execute("INSERT OR REPLACE INTO kv VALUES('last_scan',?)",(now(),))
                     db.execute("INSERT OR REPLACE INTO kv VALUES('git_unavailable',?)",(json.dumps(skipped),))
                 report['scan_seconds']=round(time.monotonic()-started,2)

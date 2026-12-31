@@ -140,6 +140,46 @@ class Test(unittest.TestCase):
         self.assertEqual(cli.aggregate(restored,self.cfg)['Example'],self.report())
         next((base/'Example').glob('*.gz')).write_bytes(b'bad')
         self.assertRaises(ValueError,store.restore,restored,fd)
+    def test_ambiguous_restore_stops(self):
+        self.ingest(self.hdr+self.row)
+        row=self.db.execute("SELECT agent,parent,role,root,e.* FROM sessions JOIN events e USING(sid)").fetchone()
+        vault=self.h/"vault"
+        vault.mkdir()
+        base=os.open(vault,store.DIR)
+        self.addCleanup(os.close,base)
+        for project in ("Example","Other"):
+            with store.directory(base,project,True) as fd:
+                store.write(fd,store.encode(project,[row]))
+        restored=c.connect(":memory:")
+        self.addCleanup(restored.close)
+        with self.assertRaisesRegex(ValueError,"Conflicting session"):
+            store.restore(restored,base)
+        self.assertEqual(restored.execute("SELECT project FROM sessions").fetchall(),[("Example",)])
+
+    def test_kit_layout_stream_and_scope(self):
+        import extras
+        config=self.h/".config/offload-kit/config.json"
+        config.parent.mkdir(mode=0o700,parents=True)
+        media=dict(mount="/mnt/example",folder="Media",source="example.test:/studio")
+        config.write_text(json.dumps(dict(projects={"Example":[]},media=media)))
+        config.chmod(0o600)
+        state=self.h/".local/state/offload-kit"
+        state.mkdir(parents=True)
+        with sqlite3.connect(state/"reuse.sqlite") as src:
+            src.execute("CREATE TABLE outputs(scope,path,size,digest)")
+            for source in (media["source"],"another.test:/studio"):
+                scope=repr((media["mount"],source,media["folder"],"Example"))
+                src.execute("INSERT INTO outputs VALUES (?,?,?,?)",
+                            (scope,"/mnt/example/Media/Example/07-Packages/file",12,source))
+        src.close()
+        (state/"events.jsonl").write_text(json.dumps(dict(at=1730000000,event="start",workspace=str(self.work)))+"\n{")
+        with patch.object(extras,"HOME",self.h):
+            for _ in range(2):
+                extras.offload(self.db,self.reg,None,"offload-kit")
+            self.assertRaises(ValueError,extras.offload,self.db,self.reg,None,"other")
+        self.assertEqual(self.db.execute("SELECT kind,amount FROM events ORDER BY kind").fetchall(),
+                         [("artifact",12),("build",0)])
+
     def test_untrusted_mount_and_link(self):
         self.assertRaises(RuntimeError,store.verify,self.fd,str(self.h),"example.invalid:/bad")
         (self.h/'Example').symlink_to(self.work)

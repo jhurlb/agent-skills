@@ -1,5 +1,11 @@
 # Offload changes
 
+## 1.3.1
+
+- Stream open handles in both inspection modes, keep the original service limits and skip an unused direct health probe when both inspectors are selected.
+- Recheck the checkout and cache tree before eviction. Detect rewrites that preserve size and modification time. Verify the review parent and current process visibility again.
+- Add a separate observer-only upgrade for recognized previous installations and offline regression tests including a high-descriptor fixture.
+
 ## 1.3.0
 
 - Added an optional, bundled reader for Project Registry schema 1. Resolve aliases to enabled media labels for output, reuse and review creation. Apply additional holds for moved pins. Existing review records keep their original paths and IDs. No changes to the host inspector.

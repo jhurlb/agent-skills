@@ -58,6 +58,8 @@ def exchange(message, *, deadline=None):
             if not part:
                 break
             reply += part
+        if not reply:
+            raise Unavailable("Inspector closed without a result. Check the observer service log and memory limit.")
         return reply
 
 
@@ -172,11 +174,18 @@ def review_idle(path, fd):
 
 def diagnostics(processes, state, force=False):
     result = {"complete": False, "review_complete": False, "mode": "direct"}
+    # A direct scan is only relevant when some consumer actually uses it.
+    # An invalid selection must never trigger a fallback for that consumer.
     try:
-        processes["paths"](skip_self=True)
-        result.update(complete=True, review_complete=True)
-    except processes["IncompleteView"] as exc:
-        result["reason"] = str(exc)
+        direct_needed = not (force or selected(state)) or review_selection(state) is None
+    except (OSError, ValueError, RecursionError):
+        direct_needed = True
+    if direct_needed:
+        try:
+            processes["paths"](skip_self=True, top=None)
+            result.update(complete=True, review_complete=True)
+        except processes["IncompleteView"] as exc:
+            result["reason"] = str(exc)
     try:
         if force or selected(state):
             result.update(complete=False, mode="inspector")
@@ -188,7 +197,7 @@ def diagnostics(processes, state, force=False):
                 raise Unavailable("Inspector selection or host visibility changed.")
             result.update(complete=True)
             result.pop("reason", None)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         result.update(complete=False, reason=error(exc))
     result["review_mode"] = "direct"
     try:
@@ -198,6 +207,8 @@ def diagnostics(processes, state, force=False):
             if not processes["host_visible"]():
                 raise Unavailable("Check reviews from the host.")
             review_probe(base)
+            if not processes["host_visible"]() or review_selection(state) != base:
+                raise Unavailable("Review inspection selection or host visibility changed.")
             result["review_complete"] = True
     except (OSError, ValueError, RecursionError) as exc:
         result.update(review_complete=False, review_reason=error(exc))

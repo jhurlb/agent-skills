@@ -18,11 +18,12 @@ Read the [agent instructions](SKILL.md), [installer](install.py), [network check
 
 Use an ordinary account on Linux with a local, non-symlinked home, `/proc` and Python 3.11 or later at `/usr/bin/python3` with SQLite. Rust cache management needs a Rust toolchain and standard workspace-local Cargo targets. Both cache eviction and manual removal of a disposable review require systemd as PID 1 and visibility into processes under your account. Cache cleanup also needs Git at `/usr/bin/git`. Use only the features your environment supports.
 
-Run both suites from this directory. The first uses a temporary home and a simulated share. Add `--cargo /absolute/path/to/cargo` to the first command for an offline build, eviction and rebuild. The second uses disposable Git projects and scripted inspector replies to check retries, process holds and reporting.
+Run all three suites from this directory. The first uses a temporary home and a simulated share. Add `--cargo /absolute/path/to/cargo` to the first command for an offline build, eviction and rebuild. The second uses disposable Git projects and scripted inspector replies to check retries, process holds and reporting. The third exercises the observer against a local child process and Unix socket pair.
 
 ```sh
 python3 -IB tests/check.py
 python3 -IB tests/test_inspection.py
+python3 -IB tests/test_observer.py
 ```
 
 ## 2. Choose your setup
@@ -256,7 +257,7 @@ Use this only when a **direct host scan** cannot inspect protected same-account 
 5. Setup checks idle, busy and idle again using a temporary directory and a short-lived process. Repeat just that test with `/usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects" --check`. If the probe succeeds, select it for this installation with `~/.local/bin/offload-cache use-inspector`. Recheck `check-processes` and `plan`. The service checks a directory descriptor belonging to the authenticated caller against the approved scope. Each workspace is checked again while holding Cargo locks. A timeout, unexpected reply, missing socket or incomplete scan stops cleanup. The process snapshot can race with later activity. A quiet probe alone never establishes workspace eligibility.
 6. Review any older eligible caches before enabling automatic cleanup in [Optional automatic cleanup](#5-optional-automatic-cleanup). Existing caches can qualify immediately. Keep the switch off if anything is unexpected.
 
-The installer refuses differing files except for the exact 1.1.0 observer during an explicit review upgrade. To retire it, turn off automatic cleanup, stop your timers and let running jobs finish. Have the administrator disable `offload-inspect-UID.socket` with `systemctl disable --now`, replacing UID with your numeric account ID. Inspect the root-owned files listed by the preview before retiring them. Preserve the private `inspector-v1.json` selection until a deliberate return to direct mode. To return, with cleanup disabled, archive that file from `~/.local/state/offload-kit/` and verify the direct scan before opting in again.
+The installer refuses differing files except for exact recognized older observers. The original 1.1.0 observer still requires explicit review scope approval to upgrade. To retire it, turn off automatic cleanup, stop your timers and let running jobs finish. Have the administrator disable `offload-inspect-UID.socket` with `systemctl disable --now`, replacing UID with your numeric account ID. Inspect the root-owned files listed by the preview before retiring them. Preserve the private `inspector-v1.json` selection until a deliberate return to direct mode. To return, with cleanup disabled, archive that file from `~/.local/state/offload-kit/` and verify the direct scan before opting in again.
 
 ## Pause or uninstall
 
@@ -269,3 +270,18 @@ If you use Project Registry, run `~/.local/bin/project-registry inspect NAME` an
 Keep the original physical label in the private configuration and during media activation. After activation the output, reuse, media status and review start commands accept registered aliases. Review IDs and prior paths stay unchanged. The optional registry can only add cache holds. Confirm the new path and pins separately before changing any cache allowlist. A registry never enables a share or authorizes review deletion.
 
 This skill works independently without registry settings. With a registry, keep `~/.config/project-registry/projects.json` and its activation marker private. If a previously enabled registry is missing or invalid, restore the approved settings before retrying. Install the separate Project Registry skill only to manage those settings.
+
+## Updating an existing inspector
+
+Use this procedure for an already configured 1.2.x or 1.3.0 observer. The account, service, socket and policies must match. A new installation or a new review scope requires the separate procedure above. The host observer is a root-owned copy. Updating the user tools alone leaves the host copy unchanged.
+
+From this directory, preview with the exact existing settings. Omit the reviews option on both commands for a cache-only installation. Inspect the files before running the second command in a normal host terminal.
+
+```sh
+/usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects" --reviews /mnt/share/Creative
+/usr/bin/python3 -IB inspector/setup.py --scope "$HOME/Projects" --reviews /mnt/share/Creative --update-observer
+```
+
+The updater accepts only recognized original bytes, stages and checks the replacement, then switches the observer atomically. It never starts a service, changes the memory limit, grants new permissions or enables cleanup. The existing socket launches a fresh observer on each request. Verification checks an idle directory, a real busy directory, idle again and the configured review scope. Run `offload-cache check-processes` to confirm client readiness. A failed previous sweep can remain in health output until the next scheduled pass.
+
+When inspection ends with no reply, check the host log for the matching observer unit. Memory pressure, timeouts and service failures all block deletion. Never exclude the busiest process, sample descriptors, raise the limit as a first response or clear a hold from an earlier observation. Direct and service checks stream the handles. The optional `python3 -IB tests/test_observer.py --stress 400000` uses an isolated child and needs sufficient open-file allowance. The test caps process address space at 96 MiB. A separate systemd memory test includes kernel charges as well.

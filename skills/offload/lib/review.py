@@ -211,7 +211,7 @@ def preflight(enable=False):
                   {"mode": "review-v1", "base": str(review_base)})
         print("Review inspector available. No review has been approved or removed.")
     else:
-        _processes["paths"]()
+        _processes["paths"](top=None)
         print("Direct review scan available. No review has been approved or removed.")
 
 
@@ -219,7 +219,7 @@ def idle(path, review_fd):
     if selection() is not None:
         _health["review_idle"](path, review_fd)
         return
-    for name in _processes["paths"](exclude_fd=review_fd):
+    for name in _processes["paths"](exclude_fd=review_fd, top=path):
         require(
             name != str(path) and not name.startswith(str(path) + "/"),
             "Review is still in use. Close its writer or viewer first.",
@@ -248,7 +248,7 @@ def inspect(fd, top=True):
                 stat.S_ISREG(s.st_mode) and s.st_nlink == 1,
                 "Linked or special file found. No deletion.",
             )
-            tree[name] = (s.st_ino, (s.st_size, s.st_mtime_ns))
+            tree[name] = (s.st_ino, (s.st_size, s.st_mtime_ns, s.st_ctime_ns))
     return tree
 
 
@@ -267,7 +267,7 @@ def retire(fd, tree):
             os.rmdir(name, dir_fd=fd)
         else:
             require(
-                stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and (s.st_size, s.st_mtime_ns) == item,
+                stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and (s.st_size, s.st_mtime_ns, s.st_ctime_ns) == item,
                 "Review file changed during cleanup.",
             )
             os.unlink(name, dir_fd=fd)
@@ -325,6 +325,13 @@ def change(action, name):
             require(inspect(fd) == tree, "Review changed. Stop the writer first.")
             require(load_record(path) == r, "Review protections changed during cleanup.")
             require(selection() == mode, "Review inspection settings changed.")
+            require(_processes["host_visible"](), "Process visibility changed. Preserve this review.")
+            current_parent = open_parent(r)
+            try:
+                require(os.path.samestat(os.fstat(current_parent), os.fstat(parent)),
+                        "Review parent changed during inspection.")
+            finally:
+                os.close(current_parent)
             require(os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False)),
                     "Review directory changed.")
             if action == "check":

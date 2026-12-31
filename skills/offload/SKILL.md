@@ -51,3 +51,7 @@ Use `~/.local/bin/offload-cache plan` to preview and `list` to review ages and p
 ## Project identity
 
 If you use Project Registry, run `~/.local/bin/project-registry inspect NAME` and preview `~/.local/bin/project-registry audit` when a title, checkout or remote changes. Check the project ID, ledger key and media label. Stop on ambiguous ownership. Keep the old storage locations intact. Keep the original physical label in the private configuration and during media activation. After activation the output, reuse, media status and review start commands accept registered aliases. Review IDs and prior paths stay unchanged. The optional registry can only add cache holds. Confirm the new path and pins separately before changing any cache allowlist. A registry never enables a share or authorizes review deletion.
+
+## Inspection failures
+
+A closed connection, timeout, memory limit or incomplete process scan preserves the affected data. Never skip a busy process or accept a stale result. Use current process checks separately from the historical sweep status. The optional host observer needs its own administrator update. Verify idle, busy and idle again with a disposable workspace. Never test the upgrade by finishing a real review or triggering a live cleanup. Recheck a changed checkout, cache, mount or review before any later operation.

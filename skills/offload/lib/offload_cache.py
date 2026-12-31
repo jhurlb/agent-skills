@@ -118,7 +118,7 @@ def ledger():
 
 
 def signature(s):
-    return (s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns)
+    return (s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
 
 
 def child(fd, name):
@@ -379,7 +379,7 @@ def open_processes(top=None, *, trace=None, recheck=None):
             if not host_visible() or not _health["selected"](STATE):
                 raise ProcessHold("Inspector selection or host visibility changed.")
             return result
-        return _processes["paths"](skip_self=True)
+        return _processes["paths"](skip_self=True, top=top)
     except _processes["IncompleteView"] as exc:
         raise ProcessHold(str(exc)) from None
     except (OSError, ValueError) as exc:
@@ -537,6 +537,15 @@ def guarded(db, k, why, apply, *, inspection=None):
             "changed or pinned",
         )
         if apply:
+            # A complete scan can take seconds on a busy host. Revalidate the
+            # checkout and the whole cache, including change times, before any unlink.
+            recheck()
+            tag = os.stat("CACHEDIR.TAG", dir_fd=t, follow_symlinks=False)
+            need(os.path.samestat(tag, os.fstat(fd)) and tag.st_uid == UID
+                 and stat.S_ISREG(tag.st_mode) and os.pread(fd, 256, 0).startswith(TAG),
+                 "Cargo tag changed")
+            need(os.path.samestat(os.fstat(inc), os.lstat(p)) and not reasons(db, k, r, set()),
+                 "cache identity or protection changed")
             policy, allowed = cache_config()
             need(
                 policy["automatic_cleanup"]

@@ -177,6 +177,39 @@ class Inspections(unittest.TestCase):
         self.assertEqual(self.replies.call_count, 1)
         self.delay.assert_not_called()
 
+    def test_first_idle_after_worktree_changed(self):
+        root, proof = self.project()
+        def reply(message):
+            if message.startswith(b"workspace"):
+                (root / "Cargo.toml").write_text("[workspace]\n# ongoing work\n")
+                return b"idle"
+            return b"ready"
+        report = self.sweep(reply)
+        self.assertFalse(report["removed"])
+        self.assertTrue(proof.exists())
+
+    def test_rewrite_preserving_size_and_mtime(self):
+        root, proof = self.project()
+        def reply(message):
+            if message.startswith(b"workspace"):
+                st = proof.stat()
+                proof.write_bytes(b"edited")
+                os.utime(proof, ns=(st.st_atime_ns, st.st_mtime_ns))
+                return b"idle"
+            return b"ready"
+        report = self.sweep(reply)
+        self.assertFalse(report["removed"])
+        self.assertEqual(proof.read_bytes(), b"edited")
+
+    def test_both_inspectors_skip_unused_direct_probe(self):
+        fake = dict(cache._processes, paths=Mock(side_effect=AssertionError("unused direct scan")),
+                    host_visible=lambda: True)
+        with patch.dict(self.api, review_selection=lambda state: "/mnt/example"):
+            self.replies.side_effect = [b"ready", b"reviewok"]
+            report = self.helper["diagnostics"](fake, self.state)
+            self.assertTrue(report["complete"] and report["review_complete"])
+            fake["paths"].assert_not_called()
+
     def test_late_idle_is_rejected(self):
         root, _ = self.project()
         self.replies.side_effect = [b"unknown", b"idle"]

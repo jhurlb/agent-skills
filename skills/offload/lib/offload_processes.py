@@ -39,8 +39,18 @@ def departed(proc):
             and fields.get(b"Threads", b"").strip() == b"1")
 
 
-def paths(*, skip_self=False, exclude_fd=None):
-    """Return a complete snapshot or raise. Never return a partial set."""
+_ALL = object()
+
+
+def paths(*, skip_self=False, exclude_fd=None, top=_ALL):
+    """Probe with top=None, or retain only a busy marker for the requested root.
+
+    No top argument preserves the legacy full-snapshot API. All production
+    callers specify top and require the complete scan to succeed.
+    """
+    target = None if top is None or top is _ALL else os.fspath(top)
+    prefix = target + "/" if target else None
+    deleted = target + " (deleted)" if target else None
     if not host_visible():
         raise IncompleteView("Restricted process view. Run cleanup from the host.")
     current = str(os.getpid())
@@ -60,20 +70,30 @@ def paths(*, skip_self=False, exclude_fd=None):
                 if proc.stat().st_uid != uid:
                     continue
                 directory = proc / "fd"
-                for item in (proc / "cwd", proc / "exe", *directory.iterdir()):
-                    if own and exclude_fd is not None and item == directory / str(exclude_fd):
-                        continue
-                    try:
-                        name = os.readlink(item)
-                    except (FileNotFoundError, ProcessLookupError):
-                        if item.parent == directory:
-                            try:
-                                item.lstat()
-                            except (FileNotFoundError, ProcessLookupError):
-                                continue  # The descriptor closed during the scan.
-                        raise
-                    if name.startswith("/"):
+                for item in (proc / "cwd", proc / "exe"):
+                    name = os.readlink(item)
+                    if top is _ALL and name.startswith("/"):
                         found.add(name)
+                    elif target and (name == target or name == deleted or name.startswith(prefix)):
+                        found.add(target)
+                skip = str(exclude_fd) if own and exclude_fd is not None else None
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        if entry.name == skip:
+                            continue
+                        item = directory / entry.name if top is _ALL else entry.path
+                        try:
+                            name = os.readlink(item)
+                        except (FileNotFoundError, ProcessLookupError):
+                            try:
+                                os.lstat(item)
+                            except (FileNotFoundError, ProcessLookupError):
+                                continue
+                            raise
+                        if top is _ALL and name.startswith("/"):
+                            found.add(name)
+                        elif target and (name == target or name == deleted or name.startswith(prefix)):
+                            found.add(target)
             except (FileNotFoundError, ProcessLookupError):
                 if not departed(proc):
                     raise

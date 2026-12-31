@@ -123,6 +123,20 @@ class SafetyTests:
                 old.rename(directory)
                 old_path.rename(path)
 
+    def test_review_writer_preserving_timestamp(self):
+        with self.mock_run() as (item, directory, path):
+            proof = directory / "proof"
+            before = path.read_bytes()
+            def rewrite(*args):
+                st = proof.stat()
+                proof.write_text("modified")
+                os.utime(proof, ns=(st.st_atime_ns, st.st_mtime_ns))
+            with patch.object(review, "idle", rewrite), self.assertRaisesRegex(ValueError, "changed"):
+                review.change("finish", item["id"])
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(proof.read_text(), "modified")
+            proof.write_text("preserve")
+
     def test_process_errors_and_normal_exit(self):
         with tempfile.TemporaryDirectory(dir=self.home) as tmp:
             root = Path(tmp)

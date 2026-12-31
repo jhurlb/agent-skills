@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import re
+import secrets
 import os
 from pathlib import Path
 import runpy
@@ -11,7 +12,8 @@ import tempfile
 SOURCE = Path(__file__).resolve().parent
 
 
-# Only the unmodified, root-owned 1.1.0 observer may be upgraded in place.
+# Exact previous releases. No changes to the account, scope, service or socket.
+STREAM_PREDECESSOR = "134babffbbf5d8d6230e78545f995997be06bfcfa336c6008e0b1ea3130126ce"
 PREVIOUS = "1401350d1ec54b24c0fe097d90387db5914579b9404052ccf7c3ddece78f691d"
 
 
@@ -54,9 +56,32 @@ def files(uid, root, reviews=None):
     return result
 
 
+def trusted(path):
+    info = path.lstat()
+    return (path.is_file() and path.resolve() == path and not info.st_uid
+            and not info.st_mode & 0o022 and info.st_nlink == 1)
+
+
 def upgrade(path, uid, reviews):
-    return (reviews is not None and path == Path(f"/usr/local/lib/offload-inspect-{uid}.py")
-            and hashlib.sha256(path.read_bytes()).hexdigest() == PREVIOUS)
+    if path != Path(f"/usr/local/lib/offload-inspect-{uid}.py") or not trusted(path):
+        return False
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return digest == STREAM_PREDECESSOR or (reviews is not None and digest == PREVIOUS)
+
+
+def replace_observer(source, path, data, uid, reviews, manifest):
+    """Validate the staged copy and all existing policies before atomic activation."""
+    stage = path.with_name("." + path.name + "." + secrets.token_hex(12))
+    if os.path.lexists(stage):
+        raise ValueError("Unexpected staging file")
+    subprocess.run(["/usr/bin/sudo", "/usr/bin/install", "-o", "root", "-g", "root",
+                    "-m", "0644", "-T", source, stage], check=True)
+    if not trusted(stage) or stage.read_bytes() != data or not upgrade(path, uid, reviews):
+        raise ValueError("Unexpected observer. Original left in place. Review " + str(stage))
+    for policy, expected in manifest.items():
+        if policy != path and (not trusted(policy) or policy.read_bytes() != expected):
+            raise ValueError("Installation changed. Original left in place. Review " + str(stage))
+    subprocess.run(["/usr/bin/sudo", "/usr/bin/mv", "-T", stage, path], check=True)
 
 
 def verify(root, reviews=None):
@@ -94,6 +119,8 @@ def main():
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Test an installed socket without sudo")
     mode.add_argument("--install", action="store_true", help="Use sudo for file installation and systemctl")
+    mode.add_argument("--update-observer", action="store_true",
+                      help="Atomically replace a recognized observer only. Keep both scopes and systemd units.")
     args = p.parse_args()
     uid = os.getuid()
     root = args.scope.absolute()
@@ -111,6 +138,9 @@ def main():
         return
     manifest = files(uid, root, reviews)
     replace = set()
+    policy = Path(f"/etc/offload-inspect-{uid}.reviews")
+    if args.update_observer and os.path.lexists(policy) and reviews is None:
+        p.error("Specify the existing review scope with --reviews.")
     if reviews is not None:
         print("Review scope:", reviews / "PROJECT/04-Review/One-Time/REVIEW_ID")
     print("Review the observer and both units before installing. Scope:", root)
@@ -128,31 +158,44 @@ def main():
             if path.read_bytes() == data:
                 print("Keep", path)
             elif upgrade(path, uid, reviews):
-                print("Upgrade verified 1.1.0 observer", path)
+                print("Upgrade recognized observer", path)
                 replace.add(path)
             else:
                 p.error(f"Refusing to overwrite a different installation at {path}.")
+        elif args.update_observer:
+            p.error(f"Update requires an existing installation. Missing {path}.")
         else:
             print("Install", path)
     unit = f"offload-inspect-{uid}.socket"
-    if not args.install:
-        print("Preview only. No changes. Repeat with --install after administrator review.")
+    if not (args.install or args.update_observer):
+        print("Preview only. Review the changes before using --install or --update-observer.")
         return
     with tempfile.TemporaryDirectory(prefix="offload-units-") as tmp:
-        for path, data in manifest.items():
+        # Stage policy first on an explicit new installation. An observer-only
+        # update refuses any missing policy above and never starts a service.
+        for path in sorted(manifest, key=lambda item: item in replace):
+            data = manifest[path]
             if path in replace:
                 if path.resolve() != path or not upgrade(path, uid, reviews):
                     p.error("Observer changed since preview.")
             elif os.path.lexists(path):
                 continue
+            elif args.update_observer:
+                p.error("Installation changed since preview.")
             file = Path(tmp) / path.name
             file.write_bytes(data)
+            if path in replace:
+                replace_observer(file, path, data, uid, reviews, manifest)
+                continue
             subprocess.run(["/usr/bin/sudo", "/usr/bin/install", "-o", "root", "-g", "root",
                             "-m", "0644", "-T", file, path], check=True)
     for path, data in manifest.items():
-        if (path.resolve() != path or path.stat().st_uid or path.stat().st_mode & 0o022
-                or path.read_bytes() != data):
+        if not trusted(path) or path.read_bytes() != data:
             p.error("Installation could not be verified. Socket not started.")
+    if args.update_observer:
+        print("Verified observer and existing policies. Checking the existing socket.")
+        verify(root, reviews)
+        return
     for action in (["daemon-reload"], ["enable", "--now", unit]):
         subprocess.run(["/usr/bin/sudo", "/usr/bin/systemctl", *action], check=True)
     print("Socket installed. Checking it as the ordinary user.")
