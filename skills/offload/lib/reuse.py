@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from output import BASE, FLAGS, PROJECTS, ROOT, SECTIONS, SHARE, verify
+from output import project_name, BASE, FLAGS, PROJECTS, ROOT, SECTIONS, SHARE, verify
 from settings import STATE
 
 # Only durable results explicitly registered by the operator are eligible.
@@ -97,6 +97,7 @@ def main():
         "--recipe", type=Path, help="Complete deterministic input manifest for record only"
     )
     args = parser.parse_args()
+    args.project = project_name(args.project)
     if args.project not in PROJECTS:
         parser.error("Choose a registered project")
     if args.recipe and args.action != "record":

@@ -165,12 +165,16 @@ def main():
         raise ValueError("Configure a verified archive first. Use collect for local-only indexing.")
     if cfg.get("version")!=1:
         raise ValueError("Unknown configuration format")
-    reg=Registry(cfg)
     STATE.mkdir(parents=True,exist_ok=True)
     if STATE.resolve()!=STATE or STATE.stat().st_mode&0o077 or STATE.stat().st_uid!=os.getuid() or INDEX.is_symlink():
         raise ValueError("Unsafe ledger state")
     with (STATE/'lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        reg=Registry(cfg)
+        if reg.catalog and reg.catalog.inactive and args.command in ("run","collect","status"):
+            print("Project registry held",len(reg.catalog.inactive),"unavailable or replaced roots. Run project-registry audit.",file=sys.stderr)
+        if reg.catalog and getattr(args,"project",None):
+            args.project=reg.catalog.resolve(args.project) or args.project
         if args.command=="restore":
             return restore(cfg)
         if not INDEX.exists() and args.command not in ('collect','run'):

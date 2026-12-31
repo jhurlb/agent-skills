@@ -9,6 +9,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from settings import component
+from project_identity import media_name
+
+def project_name(value):
+    return component(media_name(value,PROJECTS))
+
 from media import active_config, verify_mount
 
 try:
@@ -64,7 +69,7 @@ def allocate(parts, create):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=component)
+    parser.add_argument("project", type=project_name)
     parser.add_argument("section", choices=SECTIONS)
     parser.add_argument("task", type=component)
     parser.add_argument(

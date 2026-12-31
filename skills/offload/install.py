@@ -24,7 +24,7 @@ UNITS = (
     "offload-kit-health.timer",
 )
 PUBLIC = [
-    "lib/" + name + ".py" for name in ("media", "output", "review", "reuse", "offload_cache", "offload_processes", "offload_health", "settings")
+    "lib/" + name + ".py" for name in ("project_identity", "media", "output", "review", "reuse", "offload_cache", "offload_processes", "offload_health", "settings")
 ]
 PUBLIC += [
     "SKILL.md", "README.md", "CUSTOMIZE.md", "CHANGELOG.md", "install.py",

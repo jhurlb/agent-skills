@@ -28,6 +28,7 @@ class Inspections(unittest.TestCase):
         self.replies = Mock()
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
+        stack.enter_context(patch.object(cache.project_identity,"FILE",self.home/"registry.json"))
         for k, v in dict(HOME=self.home, STATE=self.state, DEV=self.home.stat().st_dev,
                          ENABLED=True, REGISTERED=self.projects, PROFILES=("debug",),
                          LIMIT=100 << 30, LOW=75 << 30, EXPIRE=48*3600, PREFER=12*3600,

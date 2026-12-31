@@ -287,6 +287,22 @@ class Kit(SafetyTests, unittest.TestCase):
         review.state.mkdir(mode=0o700)
         command(cls.bin / "offload-cache", "plan")
 
+    def test_registry_preserves_media_and_review_scope(self):
+        from project_identity import Catalog
+        rec=dict(id="prj-"+"a"*32,name="New Title!",aliases=["Old"],media="Project-A",
+                 roots={},retired=[],moves=[])
+        cat=Catalog(dict(version=1,revision=1,projects={"demo":rec},history=[]))
+        with patch("project_identity.read",return_value=cat):
+            self.assertEqual(output.project_name("New Title!"),"Project-A")
+            self.assertEqual(reuse.project_name("Old"),"Project-A")
+            self.assertEqual(review.helper["project_name"]("New Title!"),"Project-A")
+            with patch.object(output,"PROJECTS",{"Project-B"}):
+                self.assertRaises(ValueError,output.project_name,"New Title!")
+            with patch.object(review,"start") as start, patch.object(
+                    sys,"argv",["creative-review","start","New Title!","proof"]):
+                review.main()
+                start.assert_called_once_with("Project-A","proof")
+
     def test_scoped_review_inspector(self):
         observer = runpy.run_path(str(SOURCE / "inspector/observer.py"))
         match = observer["review_path"]

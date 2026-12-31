@@ -18,6 +18,7 @@ import runpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from settings import HOME, STATE, cache_config
+import project_identity
 
 DEV = HOME.stat().st_dev
 UID = os.getuid()
@@ -275,6 +276,8 @@ def reasons(db, k, r, skip):
         return "custom location or profile"
     if w not in REGISTERED:
         return "unregistered"
+    if project_identity.cache_hold(w,db["pins"]):
+        return "registry hold"
     if str(w) in db["pins"] or os.path.lexists(w / ".offload-keep"):
         return "pinned"
     if k in skip or any(x["workspace"] == str(w) for x in db["leases"].values()):

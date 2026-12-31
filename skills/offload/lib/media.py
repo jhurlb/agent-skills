@@ -135,6 +135,10 @@ def activate(project, proof):
 
 
 def status(project):
+    from project_identity import read
+    registry=read()
+    if registry:
+        project=registry.for_media(project,media_config()[3])
     try:
         receipt(project).lstat()
     except FileNotFoundError:

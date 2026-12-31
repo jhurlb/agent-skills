@@ -29,7 +29,7 @@ if args.units:
         links[home/'.config/systemd/user'/n]=base/n
 files=['SKILL.md','README.md','CHANGELOG.md','config.example.json','install.py','agents/openai.yaml',
        'production-ledger.service','production-ledger.timer','tests/check.py',
-       *['scripts/'+n+'.py' for n in ['archive','collect','extras','ledger']]]
+       *['scripts/'+n+'.py' for n in ['archive','collect','extras','ledger','project_identity']]]
 if base.resolve()!=base:
     sys.exit("Runtime must be a direct local directory")
 for name in files:

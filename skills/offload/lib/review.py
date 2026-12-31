@@ -354,7 +354,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     actions = p.add_subparsers(dest="action", required=True)
     init = actions.add_parser("start", help="Create a disposable review and print its NAS path")
-    init.add_argument("project", type=helper["component"])
+    init.add_argument("project", type=helper["project_name"])
     init.add_argument("task", type=helper["component"])
     actions.add_parser("use-inspector", help="Opt in to the installed review inspector only")
     actions.add_parser("check", help="Check local visibility or one exact open review without deletion").add_argument("id", nargs="?")

@@ -67,3 +67,11 @@ Back up your private config, version and expected archive inventory separately. 
 On a fresh account, install the matching code, restore the config and reconnect the share. Before enabling a timer or collecting, run `production-ledger restore`. It verifies every batch, builds an index in a temporary directory and refuses to overwrite an existing index. Compare project totals with your prior report. A restored index lacks old source checkpoints, unresolved sessions, unsynced work and exported files. Old session logs can be scanned again with the same configuration. A recovery includes only the records that made it to the share.
 
 To update, stop the timer, wait for any service to finish, back up settings and state, and move the old runtime aside. Test and install from the new revision. Leave the index and archive intact. To uninstall, disable the timer first and unlink only the links created by this installer after inspecting their destinations.
+
+## Project renames and folder moves
+
+If you use Project Registry, run `~/.local/bin/project-registry inspect NAME` and preview `~/.local/bin/project-registry audit` when a title, checkout or remote changes. Check the project ID, ledger key and media label. Stop on ambiguous ownership. Keep the old storage locations intact.
+
+Use the stable key for settings, assignments and recovery. The optional registry maps display names and old titles to that same key for reports, exports and milestones. Its aliases can provide hints. A hint alone never assigns a session. Review newly included checkouts before applying a change. Missing or replaced folders are excluded from new path matches. Archived records keep their original keys. Set `"project_registry_required": true` in private settings if the ledger should refuse to run without the registry.
+
+This skill works independently without registry settings. With a registry, keep `~/.config/project-registry/projects.json` and its activation marker private. If a previously enabled registry is missing or invalid, restore the approved settings before retrying. Install the separate Project Registry skill only to manage those settings.

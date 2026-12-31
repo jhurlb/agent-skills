@@ -261,3 +261,11 @@ The installer refuses differing files except for the exact 1.1.0 observer during
 ## Pause or uninstall
 
 Set `automatic_cleanup` back to `false` first. Disable the units you enabled with `systemctl --user disable --now offload-kit-cache.timer offload-kit-cache-pressure.path offload-kit-health.timer`. Let active builds and services finish. Stop invoking the wrapper and remove the optional instruction lines you added. Inspect the links listed in step 2 and unlink only those pointing into the installed runtime. Run `systemctl --user daemon-reload` after unlinking units. You can then retire the runtime folder. Preserve private notes, pins, registry and settings while reviews or references remain in use. No uninstall step requires touching media or build trees.
+
+## Project renames and folder moves
+
+If you use Project Registry, run `~/.local/bin/project-registry inspect NAME` and preview `~/.local/bin/project-registry audit` when a title, checkout or remote changes. Check the project ID, ledger key and media label. Stop on ambiguous ownership. Keep the old storage locations intact.
+
+Keep the original physical label in the private configuration and during media activation. After activation the output, reuse, media status and review start commands accept registered aliases. Review IDs and prior paths stay unchanged. The optional registry can only add cache holds. Confirm the new path and pins separately before changing any cache allowlist. A registry never enables a share or authorizes review deletion.
+
+This skill works independently without registry settings. With a registry, keep `~/.config/project-registry/projects.json` and its activation marker private. If a previously enabled registry is missing or invalid, restore the approved settings before retrying. Install the separate Project Registry skill only to manage those settings.

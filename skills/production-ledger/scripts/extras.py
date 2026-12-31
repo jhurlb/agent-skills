@@ -53,13 +53,16 @@ def offload(db,reg,settings):
             part=Path(path).relative_to(Path(settings['mount'])/'Creative').parts
         except ValueError:
             return
-        if len(part)<3 or part[0] not in reg.projects or part[1]=='04-Review':
+        if len(part)<3 or part[0] not in reg.media or part[1]=='04-Review':
             return
-        p=part[0]
+        p=reg.media[part[0]]
         category=part[1] if part[1] in ('00-Reference','01-Concepts','02-Production','03-Audio','05-Exports','06-Studies','07-Packages') else 'other'
         event(db,digest('asset',path,sha),source(db,p,'offload'),t,'artifact',name=category,amount=int(size))
     if inventory.is_file() and not inventory.is_symlink():
         changed=str(inventory.stat().st_mtime_ns)
+        aliases=sorted((physical,key) for physical,key in reg.media.items() if physical!=key)
+        if aliases:
+            changed+=":"+digest("media",aliases)
         if not db.execute("SELECT 1 FROM kv WHERE key='transfer' AND value=?",(changed,)).fetchone():
             with inventory.open(encoding='utf-8-sig',newline='') as file:
                 for r in csv.DictReader(file):

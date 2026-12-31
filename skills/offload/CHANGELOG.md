@@ -1,5 +1,9 @@
 # Offload changes
 
+## 1.3.0
+
+- Added an optional, bundled reader for Project Registry schema 1. Resolve aliases to enabled media labels for output, reuse and review creation. Apply additional holds for moved pins. Existing review records keep their original paths and IDs. No changes to the host inspector.
+
 ## 1.2.1
 
 - Retry only explicit uncertainty from the optional cache inspector. A workspace must pass the safety checks and return a fresh idle result. Reviews and deletion commands receive no retries.

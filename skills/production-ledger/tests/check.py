@@ -25,6 +25,9 @@ class Test(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.h=Path(tmp.name).resolve()
+        self.enterContext(patch.dict(os.environ, HOME=str(self.h)))
+        self.enterContext(patch.object(c.project_identity,"HOME",self.h))
+        self.enterContext(patch.object(c.project_identity,"FILE",self.h/".config/project-registry/projects.json"))
         self.work=self.h/'sample'
         self.work.mkdir()
         self.p=self.h/'rollout-example.jsonl'
@@ -54,6 +57,36 @@ class Test(unittest.TestCase):
         self.assertEqual([r[x] for x in ('tokens','fresh_input','calls','reasoning_subset')],[140,30,1,12])
         self.assertNotIn('PRIVATE',' '.join(self.db.iterdump()))
         self.assertFalse(c.ingest(self.db,self.reg,'codex',self.p))
+    def test_registry_alias_preserves_ledger_key(self):
+        import extras
+        self.ingest(self.hdr+self.row)
+        registry=c.project_identity.FILE
+        registry.parent.mkdir(parents=True,mode=0o700)
+        rec=dict(id="prj-"+"a"*32,name="New Title!",aliases=["Previous"],media="Studio",
+                 roots={"~/sample":c.project_identity.inspect_root(self.work)},retired=[],moves=[])
+        registry.write_text(json.dumps(dict(version=1,revision=1,projects={"Example":rec},history=[])))
+        registry.chmod(0o600)
+        reg=c.Registry(self.cfg)
+        self.assertEqual(reg.catalog.resolve("Previous"),"Example")
+        self.assertEqual(reg.locate(str(self.work)),"Example")
+        self.assertEqual(reg.media["Studio"],"Example")
+        inventory=self.h/"Creative-Inventory/Transfer.csv"
+        inventory.parent.mkdir()
+        inventory.write_text("Verified NAS file,SHA-256,Switch time UTC,Bytes\n"
+                             "/mnt/test/Creative/Studio/01-Concepts/image,hash,03 Feb 2025 04:05:06 UTC,12\n"
+                             "/mnt/test/Creative/Studio/04-Review/temp,hash,03 Feb 2025 04:05:06 UTC,24\n")
+        with patch.object(extras,"HOME",self.h):
+            for _ in range(2):
+                extras.offload(self.db,reg,{"mount":"/mnt/test"})
+        self.assertEqual(self.db.execute("SELECT project,amount FROM events JOIN sessions USING(sid) "
+                                         "WHERE kind='artifact'").fetchall(),[("Example",12)])
+        self.work.rename(self.h/"elsewhere")
+        self.work.mkdir()
+        replaced=c.Registry(self.cfg)
+        self.assertEqual(replaced.locate(str(self.work)),"")
+        replaced.assign(self.db)
+        self.assertEqual(self.report()["tokens"],140)
+
     def test_partial_append(self):
         self.ingest(self.hdr+self.row[:-8])
         self.assertEqual(cli.coverage(self.db)['tail'],1)

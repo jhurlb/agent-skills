@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import project_identity
 
 try:
     import orjson
@@ -57,7 +58,15 @@ def connect(path):
 
 class Registry:
     def __init__(self,config):
-        self.projects=config["projects"]
+        self.catalog=project_identity.read(required=config.get("project_registry_required",False))
+        self.projects=self.catalog.routes(config["projects"]) if self.catalog else config["projects"]
+        self.media={k:k for k in self.projects}
+        if self.catalog:
+            for media,key in self.catalog.media.items():
+                if key in self.projects:
+                    if media in self.projects and key!=media:
+                        raise ValueError("Conflicting ledger and media keys")
+                    self.media[media]=key
         self.rules=config.get("assignments",{})
         self.paths={}
         hints={}
@@ -70,10 +79,23 @@ class Registry:
                 if self.paths.setdefault(path,key)!=key:
                     raise ValueError("Ambiguous project path")
                 hints[path]=key
+            if self.catalog and key in self.catalog.projects:
+                rec=self.catalog.projects[key]
+                for alias in [rec["name"],*rec["aliases"]]:
+                    if len(alias)>=4:
+                        hints[alias]=key
             for text in config.get("markers",{}).get(key,[]):
                 if len(text)>=4:
                     hints[text]=key
         self.hints=hints
+        if self.catalog:
+            for name in list(hints):
+                try:
+                    owner=self.catalog.resolve(name)
+                except ValueError:
+                    continue
+                if owner and owner!=hints[name]:
+                    del hints[name]
         self.pattern=re.compile("|".join(map(re.escape,sorted(hints,key=len,reverse=True)))) if hints else None
         for key in self.rules.values():
             if key and key not in self.projects:
@@ -83,6 +105,8 @@ class Registry:
         if not path or not isinstance(path,str) or not path.startswith('/'):
             return ""
         while path and path!="/":
+            if self.catalog and (Path(path) in self.catalog.retired or Path(path) in self.catalog.inactive):
+                return ""
             if path in self.paths:
                 return self.paths[path]
             parent=os.path.dirname(path)

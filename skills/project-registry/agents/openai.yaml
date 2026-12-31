@@ -1,0 +1,3 @@
+interface:
+  display_name: "Project Registry"
+  short_description: "Keep project history together across title and folder changes"
